@@ -1,13 +1,7 @@
-from tqdm import tqdm
-from time import sleep
+from pathlib import Path
 
-RED    = "\033[91m"
-GREEN  = "\033[92m"
-YELLOW = "\033[93m"
-BLUE   = "\033[94m"
-CYAN   = "\033[96m"
-RESET = "\033[0m"
+folder = Path("./data")
 
-for i in tqdm(range(100), desc=f"{RED}Processing"):
-    sleep(0.1)  # Simulate some work being done     
-print("Done")
+for file in folder.rglob("*"):
+    if file.is_file():
+        print(file.name)

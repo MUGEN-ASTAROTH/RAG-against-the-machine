@@ -10,4 +10,7 @@ dependencies = [
     "mypy>=2.3.0",
     "pydantic>=2.13.4",
     "tqdm>=4.70.0",
+    "llm-sdk",
 ]
+[tool.uv.sources]
+llm-sdk = { path = "llm_sdk" }
