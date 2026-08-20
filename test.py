@@ -1,7 +1,5 @@
 from pathlib import Path
 
-folder = Path("./data")
+folder = Path("test.py")
 
-for file in folder.rglob("*"):
-    if file.is_file():
-        print(file.name)
+print(dir(folder))
