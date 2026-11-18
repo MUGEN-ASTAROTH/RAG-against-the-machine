@@ -13,6 +13,7 @@ class BaseChunker(ABC):
             max_chunk_size: Maximum number of characters allowed per chunk (default 2000).
         """
         self.max_chunk_size = max_chunk_size
+        self._max_chunk_size = max_chunk_size
 
     @abstractmethod
     def chunk(self, file_path: Path, content: str) -> List[Chunk]:

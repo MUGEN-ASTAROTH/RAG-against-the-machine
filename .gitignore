@@ -1,2 +1,6 @@
-.venv
-test.py
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.pytest_cache/
+data_test.py
