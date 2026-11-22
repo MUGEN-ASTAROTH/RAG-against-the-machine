@@ -5,25 +5,58 @@ import ast
 from src.chunking.base import BaseChunker
 from src.models.schemas import Chunk
 
+
 class PythonCodeChunker(BaseChunker):
     def __init__(self, max_chunk_size: int = 2000) -> None:
         super().__init__(max_chunk_size)
 
-    def _parse_ast(self, content: str) -> List[ast.stmt]:
-        return ast.parse(content).body
+    def _parse_ast(self) -> List[ast.stmt]:
+        return ast.parse(self._cur_code).body
+
+    def _init_chunker(self, file_path):
+        self._cur_code = file_path.read_text(encoding="utf-8")
+        self._cur_file = str(file_path)
+        self._line_starts = self._compute_starts()
 
     def _split_by_functions_classes(self, node: ast.AST) -> List[Chunk]:
+        chunks = []
         if isinstance(node, ast.ClassDef):
-            pass
-        return []
+            func = next(((n, i) for i, n in enumerate(node.body) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))), None)
+            start, _ = self._get_offsets(node)
+            if func is not None:
+                end, _ = self._get_offsets(func[0])
+            else:
+                _, end = self._get_offsets(node)
+            if len(self._cur_code[start:end]) <= self._max_chunk_size:
+                chunks.append(Chunk(
+                    file_path=self._cur_file,
+                    first_character_index=start,
+                    last_character_index=end,
+                    content=self._cur_code[start:end]
+                ))
+            else:
+                chunks.extend(self._fallback_sliding_window(start, end))
+            if func is not None:
+                start_index = func[1]
+                for n in node.body[start_index:]:
+                    start, end = self._get_offsets(n)
+                    if len(self._cur_code[start:end]) <= self._max_chunk_size:
+                        chunks.append(Chunk(
+                            file_path=self._cur_file,
+                            first_character_index=start,
+                            last_character_index=end,
+                            content=self._cur_code[start:end]
+                        ))
+                    else:
+                        chunks.extend(self._fallback_sliding_window(start, end))
+        else:
+            chunks.extend(self._fallback_sliding_window(*self._get_offsets(node)))
 
-    def _fallback_sliding_window(self, content: str) -> List[Chunk]:
-        return []
+        return chunks
 
-    @staticmethod
-    def _compute_starts(content: str) -> List[int]:
+    def _compute_starts(self) -> List[int]:
         line_starts = [0]
-        for line in content.splitlines(keepends=True):
+        for line in self._cur_code.splitlines(keepends=True):
             line_starts.append(line_starts[-1] + len(line))
         return line_starts
 
@@ -43,22 +76,76 @@ class PythonCodeChunker(BaseChunker):
         end = self._line_starts[end_lineno - 1] + end_col
         return start, end
 
-    def _slice_oversized_block(self, start: int, end: int) -> List[Chunk]:
-        return []
+    def _fallback_sliding_window(self, start: int, end: int) -> List[Chunk]:
+        chunks = []
+        cur = start
+        overlap = self._max_chunk_size // 9
 
-    def chunk(self, file_path: Path, content: str) -> List[Chunk]:
-        content = file_path.read_text(encoding="utf-8")
-        self._line_starts = self._compute_starts(content)
+        while cur < end:
+            target_end = min(cur + self._max_chunk_size, end)
+
+            if target_end < end:
+                nl = self._cur_code.rfind("\n", cur, target_end)
+                if nl > cur:
+                    target_end = nl + 1
+
+            chunks.append(Chunk(
+                file_path=self._cur_file,
+                first_character_index=cur,
+                last_character_index=target_end,
+                content=self._cur_code[cur:target_end]
+            ))
+
+            if target_end >= end:
+                break
+
+            next_cur = max(cur + 1, target_end - overlap)
+            next_nl = self._cur_code.rfind("\n", next_cur, target_end)
+            cur = next_nl + 1 if next_nl != -1 else next_cur
+
+        return chunks
+
+    def _try_merge(self, nodes, chunks):
+        if isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return 0
+
+        start, _ = self._get_offsets(nodes[0])
+
+        stop_index, stop_node = next(((i, n) for i, n in enumerate(nodes) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))), (None, None))
+
+        if stop_node:
+            end, _ = self._get_offsets(stop_node)
+        else:
+            _, end = self._get_offsets(nodes[-1])
+
+        chunks.extend(self._fallback_sliding_window(start, end))
+
+        return stop_index if stop_index is not None else len(nodes)
+
+    def chunk(self, file_path: Path) -> List[Chunk]:
+        self._init_chunker(file_path)
+        if not self._cur_code:
+            return []
 
         chunks: List[Chunk] = []
-        for node in self._parse_ast(content):
+        try:
+            nodes = self._parse_ast()
+        except (SyntaxError, ValueError, UnicodeDecodeError):
+            return self._fallback_sliding_window(0, len(self._cur_code))
+
+        start_index = self._try_merge(nodes, chunks)
+
+        for node in nodes[start_index:]:
             start, end = self._get_offsets(node)
-            node_content = content[start:end]
+            node_content = self._cur_code[start:end]
             if len(node_content) <= self._max_chunk_size:
                 chunks.append(Chunk(
-                    file_path=str(file_path),
+                    file_path=self._cur_file,
                     first_character_index=start,
                     last_character_index=end,
                     content=node_content
                 ))
+            else:
+                chunks.extend(self._split_by_functions_classes(node))
+
         return chunks

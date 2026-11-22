@@ -1,0 +1,50 @@
+from pathlib import Path
+from typing import List
+from semantic_text_splitter import MarkdownSplitter, TextSplitter
+
+from src.chunking.base import BaseChunker
+from src.chunking.base import Chunk
+
+
+class DocumentChunker(BaseChunker):
+    def __init__(self, max_chunk_size: int = 2000) -> None:
+        super().__init__(max_chunk_size)
+        capacity = (max_chunk_size // 3, max_chunk_size)
+        overlap = max_chunk_size // 9
+
+        self._md_splitter = MarkdownSplitter(
+            capacity=capacity,
+            overlap=overlap,
+            trim=False,
+        )
+        self._txt_splitter = TextSplitter(
+            capacity=capacity,
+            overlap=overlap,
+            trim=False,
+        )
+
+    def _set_splitter(self, file_path: Path):
+        ext = file_path.suffix.lower()
+        if ext in {".md", ".markdown"}:
+            self._active_splitter = self._md_splitter
+        elif ext == ".txt":
+            self._active_splitter = self._txt_splitter
+        else:
+            raise ValueError(f"Unsupported file extension: {file_path.suffix!r}")
+
+    def chunk(self, file_path: Path) -> List[Chunk]:
+        self._set_splitter(file_path)
+
+        content = file_path.read_text(encoding="utf-8")
+        if not content:
+            return []
+
+        return [
+            Chunk(
+                file_path=str(file_path),
+                first_character_index=start,
+                last_character_index=start + len(chunk_text),
+                content=chunk_text
+            )
+            for start, chunk_text in self._active_splitter.chunk_indices(content)
+        ]
