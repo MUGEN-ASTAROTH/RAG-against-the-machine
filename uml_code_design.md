@@ -1,62 +1,93 @@
 # UML Code Design & Architecture: RAG Against the Machine
 
-This document outlines the software design and architecture for the **RAG against the machine** project using standard Unified Modeling Language (UML) specifications.
+This document outlines the software design and architecture for the **RAG against the machine** project using standard Unified Modeling Language (UML) specifications. It specifies both the **Mandatory Core Pipeline** and the **Bonus Extensions** (Semantic Embeddings, Hybrid Retrieval, Incremental Indexing, Caching, and Local HTTP API).
 
 ---
 
-## 1. High-Level Architecture & Package Structure
-
-The system is organized around decoupled packages with clear separation of data transfer objects (Pydantic models), domain logic (chunking, indexing, retrieval, generation, evaluation), and presentation/CLI interfaces (Python Fire).
+## 1. High-Level System Architecture
 
 ```mermaid
 graph TD
 
-    subgraph Presentation["src.cli"]
-        CLI["CLI (Python Fire)"]
+    subgraph Presentation["Presentation Interfaces"]
+        CLI["CLI (Python Fire)<br/>Mandatory"]
+        API["Local HTTP REST API (FastAPI)<br/>[Bonus 5]"]
     end
 
-    subgraph DataTransfer["src.models"]
-        Models["Pydantic Data Models<br/>MinimalSource, StudentSearchResults, etc."]
+    subgraph CachingLayer["Caching Subsystem [Bonus 4]"]
+        QC["QueryCache<br/>(LRU Memory + Persistent Disk)"]
     end
 
-    subgraph Chunking["src.chunking"]
+    subgraph DataTransfer["src.models (Pydantic DTOs)"]
+        Models["Data Models<br/>MinimalSource, Chunk, StudentSearchResults, etc."]
+    end
+
+    subgraph Chunking["Chunking Subsystem"]
         CF["ChunkerFactory"]
-        PC["PythonCodeChunker"]
-        MC["MarkdownChunker"]
+        PC["PythonCodeChunker (AST + Slicer)"]
+        MC["MarkdownChunker (Headers + Slicer)"]
     end
 
-    subgraph IndexingRetrieval["src.indexing and src.retrieval"]
-        IM["IndexManager"]
-        BM25["BM25Index / TFIDFIndex"]
-        Retriever["Retriever"]
+    subgraph IndexingSubsystem["Indexing Subsystem"]
+        IM["IndexManager (Corpus Scanner)"]
+        IIM["IncrementalIndexManager [Bonus 3]<br/>(SHA-256 Manifest Tracker)"]
+        BM25["BM25Index (Lexical Okapi BM25)<br/>Mandatory"]
+        VI["VectorIndex (all-MiniLM-L6-v2)<br/>[Bonus 1]"]
     end
 
-    subgraph AugmentGen["src.generation"]
+    subgraph RetrievalSubsystem["Retrieval Subsystem"]
+        BR["BaseRetriever"]
+        LR["LexicalRetriever (BM25)<br/>Mandatory"]
+        HR["HybridRetriever (RRF Fusion)<br/>[Bonus 2]"]
+    end
+
+    subgraph AugmentGen["Generation Subsystem"]
         Augmenter["ContextAugmenter"]
         AnsGen["AnswerGenerator"]
-        LLMWrapper["Small_LLM_Model (llm_sdk)"]
+        LLMWrapper["Small_LLM_Model (Qwen3-0.6B)"]
     end
 
-    subgraph Eval["src.evaluation"]
+    subgraph Eval["Evaluation Subsystem"]
         Evaluator["RecallEvaluator (IoU >= 0.05)"]
     end
 
+    %% CLI and API Connections
     CLI --> IM
-    CLI --> Retriever
+    CLI --> QC
+    CLI --> HR
     CLI --> AnsGen
     CLI --> Evaluator
 
+    API --> QC
+    API --> HR
+    API --> AnsGen
+    API --> IIM
+
+    QC --> HR
+    QC --> AnsGen
+
+    %% Chunking & Indexing Connections
     IM --> CF
+    IIM --> CF
     CF --> PC
     CF --> MC
     IM --> BM25
+    IM --> VI
+    IIM --> BM25
+    IIM --> VI
 
-    Retriever --> BM25
+    %% Retrieval Connections
+    LR --> BM25
+    HR --> BM25
+    HR --> VI
 
+    %% Generation Connections
     AnsGen --> Augmenter
     AnsGen --> LLMWrapper
+    AnsGen --> HR
 
-    Retriever -.-> Models
+    %% DTO Dependency
+    HR -.-> Models
     AnsGen -.-> Models
     Evaluator -.-> Models
 ```
@@ -79,14 +110,9 @@ classDiagram
     }
 
     class Chunk {
-        +str chunk_id
-        +str file_path
         +str content
-        +int first_character_index
-        +int last_character_index
-        +str chunk_type
-        +to_minimal_source() MinimalSource
     }
+    MinimalSource <|-- Chunk
 
     class UnansweredQuestion {
         +str question_id
@@ -124,11 +150,6 @@ classDiagram
         +int k
     }
 
-    MinimalSource --* MinimalSearchResults : aggregates
-    MinimalSource --* AnsweredQuestion : aggregates
-    MinimalSearchResults --* StudentSearchResults : contains
-    MinimalAnswer --* StudentSearchResultsAndAnswer : contains
-
     %% =======================
     %% CHUNKING SUBSYSTEM
     %% =======================
@@ -140,27 +161,29 @@ classDiagram
 
     class PythonCodeChunker {
         +chunk(file_path: Path, content: str) List~Chunk~
-        -parse_ast(content: str) List~ASTNode~
-        -split_by_functions_classes(content: str) List~Chunk~
+        -compute_line_starts(content: str) List~int~
+        -get_offsets(node: AST, line_starts: List~int~) Tuple~int, int~
+        -emit_or_slice(start: int, end: int, content: str) List~Chunk~
+        -split_class_nodes(class_node: ClassDef, content: str) List~Chunk~
         -fallback_sliding_window(content: str) List~Chunk~
     }
 
     class MarkdownChunker {
         +chunk(file_path: Path, content: str) List~Chunk~
         -split_by_headers(content: str) List~Chunk~
-        -split_code_blocks(content: str) List~Chunk~
+        -fallback_sliding_window(content: str) List~Chunk~
     }
 
     class ChunkerFactory {
-        +get_chunker(file_path: Path, max_chunk_size: int) BaseChunker
+        +get_chunker(file_path: Path, max_chunk_size: int) Optional~BaseChunker~
     }
 
     BaseChunker <|-- PythonCodeChunker
     BaseChunker <|-- MarkdownChunker
-    ChunkerFactory ..> BaseChunker : creates
+    ChunkerFactory ..> BaseChunker : instantiates
 
     %% =======================
-    %% INDEXING & RETRIEVAL
+    %% INDEXING SUBSYSTEM
     %% =======================
     class BaseIndex {
         <<interface>>
@@ -168,20 +191,39 @@ classDiagram
         +search(query: str, k: int) List~Tuple[Chunk, float]~
         +save(directory: Path) void
         +load(directory: Path) void
+        +add_documents(chunks: List~Chunk~) void
+        +remove_documents(file_path: str) void
     }
 
     class BM25Index {
         -List~Chunk~ corpus_chunks
-        -Dict~int, List[str]~ tokenized_corpus
+        -Dict~str, Dict[int, int]~ inverted_index
         -Dict~str, float~ idf
+        -List~int~ doc_lengths
+        -float avgdl
         -float k1
         -float b
-        -float avgdl
         +build(chunks: List~Chunk~) void
         +search(query: str, k: int) List~Tuple[Chunk, float]~
         +save(directory: Path) void
         +load(directory: Path) void
+        +add_documents(chunks: List~Chunk~) void
+        +remove_documents(file_path: str) void
         -tokenize(text: str) List~str~
+    }
+
+    class VectorIndex {
+        <<Bonus 1>>
+        -List~Chunk~ corpus_chunks
+        -ndarray embeddings
+        -Any encoder_model
+        +build(chunks: List~Chunk~) void
+        +search(query: str, k: int) List~Tuple[Chunk, float]~
+        +save(directory: Path) void
+        +load(directory: Path) void
+        +add_documents(chunks: List~Chunk~) void
+        +remove_documents(file_path: str) void
+        -encode(texts: List~str~) ndarray
     }
 
     class IndexManager {
@@ -194,16 +236,71 @@ classDiagram
         -discover_files(raw_dir: Path) List~Path~
     }
 
-    class Retriever {
-        -BaseIndex index
-        +retrieve(query: str, k: int) List~MinimalSource~
-        +retrieve_batch(questions: List~UnansweredQuestion~, k: int) StudentSearchResults
+    class IndexManifest {
+        <<Bonus 3>>
+        -Dict~str, Dict[str, Any]~ file_records
+        +detect_changes(raw_dir: Path) Tuple~List[Path], List[Path], List[str]~
+        +update_record(file_path: Path, sha256_hash: str, chunk_count: int) void
+        +remove_record(file_path: str) void
+        +save(path: Path) void
+        +load(path: Path) void
+    }
+
+    class IncrementalIndexManager {
+        <<Bonus 3>>
+        -IndexManifest manifest
+        -BaseIndex lexical_index
+        -VectorIndex vector_index
+        +update_index(raw_dir: Path) void
     }
 
     BaseIndex <|.. BM25Index
+    BaseIndex <|.. VectorIndex
     IndexManager o-- BaseIndex
     IndexManager ..> ChunkerFactory : uses
-    Retriever o-- BaseIndex
+    IncrementalIndexManager o-- IndexManifest
+    IncrementalIndexManager o-- BaseIndex
+
+    %% =======================
+    %% RETRIEVAL SUBSYSTEM
+    %% =======================
+    class BaseRetriever {
+        <<abstract>>
+        +retrieve(query: str, k: int)* List~MinimalSource~
+        +retrieve_batch(questions: List~UnansweredQuestion~, k: int) StudentSearchResults
+    }
+
+    class LexicalRetriever {
+        -BM25Index index
+        +retrieve(query: str, k: int) List~MinimalSource~
+    }
+
+    class HybridRetriever {
+        <<Bonus 2>>
+        -BM25Index lexical_index
+        -VectorIndex vector_index
+        -float rrf_k
+        -float alpha
+        +retrieve(query: str, k: int) List~MinimalSource~
+        -reciprocal_rank_fusion(lex_ranked, vec_ranked, k) List~MinimalSource~
+    }
+
+    BaseRetriever <|-- LexicalRetriever
+    BaseRetriever <|-- HybridRetriever
+
+    %% =======================
+    %% CACHING SUBSYSTEM (Bonus 4)
+    %% =======================
+    class QueryCache {
+        <<Bonus 4>>
+        -Dict~str, Any~ memory_lru
+        -Path cache_dir
+        +get_query(query: str, k: int, mode: str) Optional~List[MinimalSource]~
+        +set_query(query: str, k: int, mode: str, results: List~MinimalSource~) void
+        +get_answer(query: str, k: int) Optional~str~
+        +set_answer(query: str, k: int, answer: str) void
+        +clear() void
+    }
 
     %% =======================
     %% GENERATION SUBSYSTEM
@@ -216,7 +313,7 @@ classDiagram
 
     class AnswerGenerator {
         -Small_LLM_Model llm
-        -Retriever retriever
+        -BaseRetriever retriever
         -ContextAugmenter augmenter
         +generate_answer(query: str, k: int) MinimalAnswer
         +generate_dataset_answers(search_results_path: Path, save_dir: Path) StudentSearchResultsAndAnswer
@@ -224,7 +321,7 @@ classDiagram
     }
 
     AnswerGenerator o-- ContextAugmenter
-    AnswerGenerator o-- Retriever
+    AnswerGenerator o-- BaseRetriever
 
     %% =======================
     %% EVALUATION SUBSYSTEM
@@ -236,172 +333,180 @@ classDiagram
     }
 
     %% =======================
-    %% CLI CONTROLLER
+    %% PRESENTATION CONTROLLERS
     %% =======================
     class RAGCLI {
         -IndexManager index_manager
-        -Retriever retriever
+        -IncrementalIndexManager inc_manager
+        -BaseRetriever retriever
         -AnswerGenerator generator
         -RecallEvaluator evaluator
-        +index(max_chunk_size: int = 2000) void
-        +search(query: str, k: int = 10) void
+        -QueryCache cache
+        +index(max_chunk_size: int = 2000, incremental: bool = False) void
+        +search(query: str, k: int = 10, mode: str = "bm25") void
         +search_dataset(dataset_path: str, k: int = 10, save_directory: str = "...") void
-        +answer(query: str, k: int = 10) void
+        +answer(query: str, k: int = 10, mode: str = "bm25") void
         +answer_dataset(student_search_results_path: str, save_directory: str = "...") void
         +evaluate(student_search_results_path: str, dataset_path: str) void
+        +serve(host: str = "127.0.0.1", port: int = 8000) void
+    }
+
+    class RAGFastAPIApp {
+        <<Bonus 5>>
+        +search_endpoint(request: SearchRequest) StudentSearchResults
+        +answer_endpoint(request: AnswerRequest) MinimalAnswer
+        +index_endpoint(request: IndexRequest) StatusResponse
+        +health_endpoint() HealthStatus
     }
 
     RAGCLI o-- IndexManager
-    RAGCLI o-- Retriever
+    RAGCLI o-- BaseRetriever
     RAGCLI o-- AnswerGenerator
     RAGCLI o-- RecallEvaluator
+    RAGCLI o-- QueryCache
+    RAGFastAPIApp o-- BaseRetriever
+    RAGFastAPIApp o-- AnswerGenerator
+    RAGFastAPIApp o-- QueryCache
 ```
 
 ---
 
 ## 3. Sequence Diagrams
 
-### 3.1 Pipeline 1: Corpus Indexing (`index`)
+### 3.1 Pipeline 1: Corpus Indexing & Incremental Update (`index`)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
     participant CLI as RAGCLI
-    participant IM as IndexManager
+    participant IIM as IncrementalIndexManager [Bonus 3]
+    participant Manifest as IndexManifest
     participant CF as ChunkerFactory
-    participant Chunker as BaseChunker (Py/Md)
-    participant Index as BM25Index
+    participant BM25 as BM25Index
+    participant Vec as VectorIndex [Bonus 1]
     participant FS as File System (data/processed)
 
-    User->>CLI: index(max_chunk_size=2000)
-    CLI->>IM: index_corpus(raw_dir, max_chunk_size)
-    IM->>IM: discover_files("data/raw/vllm-0.10.1")
-    
-    loop For each file in raw corpus
-        IM->>CF: get_chunker(file_path, max_chunk_size)
-        CF-->>IM: return PythonCodeChunker or MarkdownChunker
-        IM->>Chunker: chunk(file_path, file_content)
-        Chunker-->>IM: List[Chunk] (each <= 2000 chars)
-    end
+    User->>CLI: index(max_chunk_size=2000, incremental=True)
+    CLI->>IIM: update_index(raw_dir)
+    IIM->>Manifest: detect_changes(raw_dir)
+    Manifest-->>IIM: (added_files, modified_files, deleted_files)
 
-    IM->>Index: build(all_chunks)
-    Note over Index: Compute token frequencies, IDF, and document lengths
-    Index->>FS: save(directory="data/processed")
-    FS-->>IM: Persistence complete
-    IM-->>CLI: Done (total chunks, elapsed time)
-    CLI-->>User: "Ingestion complete! Indices saved under data/processed/"
-```
-
----
-
-### 3.2 Pipeline 2: Search & Retrieval (`search_dataset`)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant CLI as RAGCLI
-    participant Retriever as Retriever
-    participant Index as BM25Index
-    participant DTO as StudentSearchResults
-    participant FS as File System
-
-    User->>CLI: search_dataset(dataset_path, k=10, save_directory)
-    CLI->>FS: read JSON (RagDataset)
-    FS-->>CLI: raw question dataset
-    CLI->>Retriever: retrieve_batch(questions, k=10)
-    
-    Retriever->>Index: load("data/processed") (if not in memory)
-    
-    loop For each question in dataset (with tqdm)
-        Retriever->>Index: search(question.text, k=10)
-        Index-->>Retriever: top_k_ranked_chunks
-        Retriever->>Retriever: convert to List[MinimalSource]
-        Note over Retriever: enforce max_length <= 2000 & verbatim relative paths
-    end
-
-    Retriever->>DTO: build StudentSearchResults(search_results, k=10)
-    DTO-->>CLI: validated model
-    CLI->>FS: write JSON to save_directory/dataset_name.json
-    CLI-->>User: "Saved student_search_results to <save_directory>/<file>.json"
-```
-
----
-
-### 3.3 Pipeline 3: Answer Generation (`answer_dataset`)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant CLI as RAGCLI
-    participant Gen as AnswerGenerator
-    participant Aug as ContextAugmenter
-    participant LLM as Small_LLM_Model
-    participant FS as File System
-
-    User->>CLI: answer_dataset(student_search_results_path, save_directory)
-    CLI->>FS: read StudentSearchResults JSON
-    FS-->>CLI: parsed search results
-    CLI->>Gen: generate_dataset_answers(search_results, save_dir)
-    
-    Gen->>LLM: initialize model ("Qwen/Qwen3-0.6B")
-    
-    loop For each search result (with tqdm)
-        Gen->>Aug: format_context(retrieved_sources)
-        Aug-->>Gen: context_str
-        Gen->>Aug: build_prompt(question, context_str)
-        Aug-->>Gen: final_prompt
-        Gen->>LLM: encode(final_prompt) & generate tokens
-        LLM-->>Gen: generated_text
-        Gen->>Gen: extract & clean answer string
-    end
-
-    Gen->>FS: write StudentSearchResultsAndAnswer JSON
-    Gen-->>CLI: processing complete
-    CLI-->>User: "Saved student_search_results_and_answer to ..."
-```
-
----
-
-### 3.4 Pipeline 4: Self-Evaluation (`evaluate`)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant CLI as RAGCLI
-    participant Eval as RecallEvaluator
-    participant FS as File System
-
-    User->>CLI: evaluate(student_search_results_path, dataset_path)
-    CLI->>FS: read student results and ground truth datasets
-    FS-->>CLI: parsed JSONs
-    CLI->>Eval: evaluate_dataset(student_results, ground_truth)
-    
-    loop For each question
-        loop For each ground truth source
-            Eval->>Eval: check matching file_path
-            Eval->>Eval: compute IoU(first_char..last_char, gt_first..gt_last)
-            Note over Eval: Intersection / Union >= 0.05 => Match found
+    alt Deleted or Modified Files Exist
+        loop For each deleted/modified file
+            IIM->>BM25: remove_documents(file_path)
+            IIM->>Vec: remove_documents(file_path)
+            IIM->>Manifest: remove_record(file_path)
         end
-        Eval->>Eval: compute hit at k=1, 3, 5, 10
     end
-    
-    Eval-->>CLI: Dict[k, recall_score]
-    CLI-->>User: Display Recall@1, Recall@3, Recall@5, Recall@10
+
+    loop For each added or modified file
+        IIM->>CF: get_chunker(file_path, max_chunk_size)
+        CF-->>IIM: Chunker instance (Python/Markdown)
+        IIM->>IIM: chunk(file_path, content)
+        IIM->>BM25: add_documents(new_chunks)
+        IIM->>Vec: add_documents(new_chunks)
+        IIM->>Manifest: update_record(file_path, sha256, len(new_chunks))
+    end
+
+    IIM->>BM25: save(data/processed/)
+    IIM->>Vec: save(data/processed/)
+    IIM->>Manifest: save(data/processed/manifest.json)
+    IIM-->>CLI: Incremental update complete (added, modified, deleted)
+    CLI-->>User: "Index synchronized in 0.4s!"
 ```
 
 ---
 
-## 4. Key Design Patterns & Engineering Highlights
+### 3.2 Pipeline 2: Hybrid Retrieval with Multi-Tier Caching (`search`)
 
-| Pattern / Principle | Component | Rationale |
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant CLI as RAGCLI / API
+    participant Cache as QueryCache [Bonus 4]
+    participant Hybrid as HybridRetriever [Bonus 2]
+    participant BM25 as BM25Index
+    participant Vec as VectorIndex [Bonus 1]
+
+    User->>CLI: search(query="What is FP8_MIN?", k=10)
+    CLI->>Cache: get_query(query, k=10, mode="hybrid")
+    
+    alt Cache Hit (Sub-millisecond)
+        Cache-->>CLI: cached_results
+        CLI-->>User: Return top-k sources (0.2 ms)
+    else Cache Miss
+        CLI->>Hybrid: retrieve(query, k=10)
+        
+        par Query Lexical Index
+            Hybrid->>BM25: search(query, k=20)
+            BM25-->>Hybrid: lex_ranked_chunks
+        and Query Semantic Index
+            Hybrid->>Vec: search(query, k=20)
+            Vec-->>Hybrid: vec_ranked_chunks
+        end
+
+        Hybrid->>Hybrid: reciprocal_rank_fusion(lex_ranked, vec_ranked, k=10)
+        Note over Hybrid: Score(d) = 1/(60 + rank_bm25) + 1/(60 + rank_vec)
+        Hybrid-->>CLI: top_10_fused_sources
+        
+        CLI->>Cache: set_query(query, k=10, mode="hybrid", top_10_fused_sources)
+        CLI-->>User: Return top-10 fused sources
+    end
+```
+
+---
+
+### 3.3 Pipeline 3: Local HTTP REST API Lifecycle [Bonus 5]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client as HTTP Client (curl / Web)
+    participant FastAPI as FastAPI Router (/v1/answer)
+    participant Cache as QueryCache [Bonus 4]
+    participant Retriever as HybridRetriever
+    participant Gen as AnswerGenerator
+    participant LLM as Small_LLM_Model
+
+    Client->>FastAPI: POST /v1/answer {"query": "...", "k": 5}
+    FastAPI->>Cache: get_answer(query, k=5)
+    
+    alt Answer Cached
+        Cache-->>FastAPI: cached_answer_string
+        FastAPI-->>Client: 200 OK {"answer": "...", "retrieved_sources": [...]}
+    else Uncached
+        FastAPI->>Retriever: retrieve(query, k=5)
+        Retriever-->>FastAPI: top_5_sources
+        FastAPI->>Gen: generate_answer(query, top_5_sources)
+        Gen->>LLM: encode prompt & generate answer
+        LLM-->>Gen: grounded answer
+        Gen-->>FastAPI: MinimalAnswer object
+        FastAPI->>Cache: set_answer(query, k=5, answer)
+        FastAPI-->>Client: 200 OK MinimalAnswer JSON
+    end
+```
+
+---
+
+## 4. Architectural Justification for the 5 Bonuses
+
+| Bonus | Component | Architectural Rationale & Strategy |
 | :--- | :--- | :--- |
-| **Strategy Pattern** | `BaseChunker` (`PythonCodeChunker`, `MarkdownChunker`) | Code and documentation require fundamentally different parsing mechanics (AST/structure vs. headers). |
-| **Factory Pattern** | `ChunkerFactory` | Dynamically selects the appropriate chunker based on file extension (`.py`, `.md`, `.txt`). |
-| **Data Transfer Object (DTO)** | `src.models` (`pydantic.BaseModel`) | Enforces schema validation, JSON serialization/deserialization, and prevents type divergence. |
-| **Dependency Injection** | `AnswerGenerator`, `Retriever` | Decouples components for isolated unit testing with mocks. |
-| **Repository / Inverted Index** | `BM25Index` | Persists token inverted indices and chunk metadata under `data/processed/` for sub-millisecond retrieval latency. |
-| **Fail-Safe Robustness** | Error Handling across CLI | Degenerate cases (empty queries, missing paths, $k=0$, malformed JSON) return safe defaults without unhandled tracebacks. |
+| **Bonus 1: Semantic Embeddings** | `VectorIndex` | Implements `BaseIndex`. Uses `sentence-transformers/all-MiniLM-L6-v2` to compute dense sentence embeddings on CPU. Complements keyword matching by capturing semantic meaning and synonyms. |
+| **Bonus 2: Hybrid Retrieval** | `HybridRetriever` | Employs **Reciprocal Rank Fusion (RRF)**: $RRF(d) = \sum_{m} \frac{1}{60 + r_m(d)}$. Combines lexical precision for exact variable names (`FP8_MIN`) with semantic understanding for conceptual natural-language questions. |
+| **Bonus 3: Incremental Indexing** | `IncrementalIndexManager` & `IndexManifest` | Computes SHA-256 hashes per file stored in `manifest.json`. When a file is modified, only its specific chunks are re-parsed and updated in the inverted index, reducing re-indexing time from seconds to milliseconds. |
+| **Bonus 4: Multi-Tier Caching** | `QueryCache` | Two-tier cache (In-memory LRU via `functools.lru_cache` / dictionary + persistent disk cache in `data/processed/cache/`). Guarantees sub-millisecond responses for repeated queries and cold starts. |
+| **Bonus 5: Local HTTP API** | `src/api` (`FastAPI`) | Exposes standard OpenAPI/REST endpoints (`/v1/search`, `/v1/answer`, `/v1/health`). Injects the existing `Retriever` and `AnswerGenerator` services via Dependency Injection, sharing 100% of domain logic with the CLI. |
+
+---
+
+## 5. Design Patterns Applied
+
+1. **Strategy Pattern**: `BaseChunker` (`PythonCodeChunker`, `MarkdownChunker`) and `BaseIndex` (`BM25Index`, `VectorIndex`).
+2. **Factory Pattern**: `ChunkerFactory` routes files by extension (`.py`, `.md`, `.txt`) and filters unsupported binary/config files.
+3. **Composite & Fusion Pattern**: `HybridRetriever` unifies multiple underlying `BaseIndex` implementations through Reciprocal Rank Fusion.
+4. **Cache-Aside Pattern**: `QueryCache` intercepts queries before touching retrieval indices or model inference.
+5. **Dependency Injection**: `AnswerGenerator` and `FastAPI` routes receive `BaseRetriever` and `Small_LLM_Model` instances, decoupling testing from implementation details.
+6. **Data Transfer Object (DTO)**: Strongly-typed Pydantic schemas enforce end-to-end data validation between CLI, API, Retriever, and Evaluator.
