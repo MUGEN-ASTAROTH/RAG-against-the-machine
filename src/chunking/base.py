@@ -6,6 +6,7 @@ from src.models.schemas import Chunk
 
 class BaseChunker(ABC):
     """Abstract base class for all file chunking strategies."""
+    _counter = 0
 
     def __init__(self, max_chunk_size: int = 2000) -> None:
         """Initialize the chunker with a maximum character length per chunk.
@@ -13,8 +14,13 @@ class BaseChunker(ABC):
         Args:
             max_chunk_size: Maximum number of characters allowed per chunk (default 2000).
         """
-        self.max_chunk_size = max_chunk_size
         self._max_chunk_size = max_chunk_size
+
+    @classmethod
+    def get_id(cls):
+        cur_id = cls._counter
+        cls._counter += 1
+        return cur_id
 
     @abstractmethod
     def chunk(self, file_path: Path) -> List[Chunk]:

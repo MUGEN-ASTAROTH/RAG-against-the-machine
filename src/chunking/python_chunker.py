@@ -32,7 +32,8 @@ class PythonCodeChunker(BaseChunker):
                     file_path=self._cur_file,
                     first_character_index=start,
                     last_character_index=end,
-                    content=self._cur_code[start:end]
+                    content=self._cur_code[start:end],
+                    chunk_id=BaseChunker.get_id()
                 ))
             else:
                 chunks.extend(self._fallback_sliding_window(start, end))
@@ -45,7 +46,8 @@ class PythonCodeChunker(BaseChunker):
                             file_path=self._cur_file,
                             first_character_index=start,
                             last_character_index=end,
-                            content=self._cur_code[start:end]
+                            content=self._cur_code[start:end],
+                            chunk_id=BaseChunker.get_id()
                         ))
                     else:
                         chunks.extend(self._fallback_sliding_window(start, end))
@@ -93,7 +95,8 @@ class PythonCodeChunker(BaseChunker):
                 file_path=self._cur_file,
                 first_character_index=cur,
                 last_character_index=target_end,
-                content=self._cur_code[cur:target_end]
+                content=self._cur_code[cur:target_end],
+                chunk_id=BaseChunker.get_id()
             ))
 
             if target_end >= end:
@@ -106,7 +109,7 @@ class PythonCodeChunker(BaseChunker):
         return chunks
 
     def _try_merge(self, nodes, chunks):
-        if isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if not nodes or isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             return 0
 
         start, _ = self._get_offsets(nodes[0])
@@ -143,7 +146,8 @@ class PythonCodeChunker(BaseChunker):
                     file_path=self._cur_file,
                     first_character_index=start,
                     last_character_index=end,
-                    content=node_content
+                    content=node_content,
+                    chunk_id=BaseChunker.get_id()
                 ))
             else:
                 chunks.extend(self._split_by_functions_classes(node))

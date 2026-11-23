@@ -37,3 +37,4 @@ class StudentSearchResultsAndAnswer(BaseModel):
 class Chunk(MinimalSource):                                                                                                                                                                         
     """A MinimalSource that includes the actual text content."""
     content: str
+    chunk_id: int

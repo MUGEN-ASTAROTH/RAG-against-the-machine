@@ -1,24 +1,103 @@
 from pathlib import Path
-from typing import Optional
+import pickle
+from dataclasses import dataclass, field
+import hashlib
 
-from src.chunking.base import BaseChunker
-from src.chunking.markdown_chunker import DocumentChunker
+from src.chunking.document_chunker import DocumentChunker
 from src.chunking.python_chunker import PythonCodeChunker
 
 
-class ChunkerFactory:
-    """Factory to instantiate the appropriate chunker based on file type."""
+@dataclass
+class ChunkDiff:
+    added_files: set = field(default_factory=set)
+    changed_files: set = field(default_factory=set)
+    removed_files: set = field(default_factory=set)
 
-    @staticmethod
-    def get_chunker(file_path: Path, max_chunk_size: int = 2000) -> Optional[BaseChunker]:
-        """Return the appropriate chunker for the given file, or None if skipped."""
-        suffix = file_path.suffix.lower()
 
-        if suffix == ".py":
-            return PythonCodeChunker(max_chunk_size=max_chunk_size)
+class ChunkManager:
 
-        if suffix in {".md", ".markdown", ".txt"}:
-            return DocumentChunker(max_chunk_size=max_chunk_size)
+    def __init__(self, raw_dir, processed_dir, max_chunk_size=2000):
+        self._raw_dir = raw_dir
+        self._processed_dir = processed_dir
+        self._max_chunk_size = max_chunk_size
+        pychunker = PythonCodeChunker(self._max_chunk_size)
+        dochunker = DocumentChunker(self._max_chunk_size)
+        self._supported_files = {
+            ".py": pychunker,
+            ".md": dochunker,
+            ".txt": dochunker,
+            ".markdown": dochunker
+        }
+        self._cur_processed = dict()
+        self._processed_dir.mkdir(parents=True, exist_ok=True)
+        self._raw_dir.mkdir(parents=True, exist_ok=True)
 
-        # Ignore binaries, images, lockfiles, etc.
-        return None
+    def run(self):
+        self._discover_data_files()
+        chunkdiff = self._track_diff()
+        self._chunk_files(chunkdiff)
+        return chunkdiff
+
+    def _discover_data_files(self):
+        for item in self._raw_dir.rglob("*"):
+            if item.is_file() and item.suffix.lower() in self._supported_files:
+                self._cur_processed.update({item: None})
+
+    def _chunk_files(self, chunkdiff):
+        output_path = self._processed_dir / "chunks.pkl"
+        need_chunking = chunkdiff.new_files | chunkdiff.changed_chunks
+
+        with output_path.open("rb") as file_obj:
+            for path in need_chunking:
+                extension = path.suffix.lower()
+                chunker = self._supported_files[extension]
+                chunks = chunker.chunk(path)
+                for chunk in chunks:
+                    pickle.dump(chunk, file_obj)
+
+    def _track_diff(self):
+        pkl = self._processed_dir / "hashed_files.pkl"
+        try:
+            self._prev_processed = pickle.loads(pkl.read_bytes())
+        except OSError:
+            self._prev_processed = dict()
+
+        if not self._prev_processed:
+            return ChunkDiff(
+                added_files=set(self._cur_processed.keys())
+            )
+
+        removed_files = set()
+        changed_files = set()
+
+        for path, file_hash in self._prev_processed.items():
+            if path in self._cur_processed:
+                if not self._cur_processed[path]:
+                    self._cur_processed[path] = self._hash_file(path)
+
+                if self._cur_processed[path] != file_hash:
+                    changed_files.add(path)
+            else:
+                removed_files.add(path)
+
+        new_files = self._cur_processed.keys() - self._prev_processed.keys()
+
+        return ChunkDiff(
+            added_files=new_files,
+            changed_files=changed_files,
+            removed_files=removed_files
+        )
+
+    def _hash_file(self, path):
+        file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+        return file_hash
+
+    def _save_processed_state(self):
+        for path, file_hash in self._cur_processed.items():
+            if not file_hash:
+                self._cur_processed[path] = self._hash_file(path)
+
+        pkl = self._processed_dir / "hashed_files.pkl"
+
+        with pkl.open("wb") as f:
+            pickle.dump(self._cur_processed, f)
