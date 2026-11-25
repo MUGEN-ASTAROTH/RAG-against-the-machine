@@ -1,6 +1,6 @@
-from src.chunking.factory import ChunkManager
+from src.chunking.manager import ChunkManager
 from pathlib import Path
-import pickle
+from src.indexing.bm25 import BM25Index
 # chunker = DocumentChunker()
 # chunks = chunker.chunk(Path("test.txt"))
 # for chunk in chunks:
@@ -20,4 +20,10 @@ m = ChunkManager(
     Path("data/raw"),
     Path("data/clean")
 )
-print(m.run())
+bm = BM25Index()
+m.run()
+bm.build(m.all_chunks)
+ret = bm.search("What activation formats does the fused batched MoE layer return in vLLM?", 5)
+for chunk, score in ret:
+    print(chunk.file_path, score)
+    print('*' * 300)

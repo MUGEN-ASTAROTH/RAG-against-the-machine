@@ -44,7 +44,8 @@ class DocumentChunker(BaseChunker):
                 file_path=str(file_path),
                 first_character_index=start,
                 last_character_index=start + len(chunk_text),
-                content=chunk_text
+                content=chunk_text,
+                chunk_id=BaseChunker.get_id()
             )
             for start, chunk_text in self._active_splitter.chunk_indices(content)
         ]

@@ -17,6 +17,7 @@ class ChunkDiff:
 class ChunkManager:
 
     def __init__(self, raw_dir, processed_dir, max_chunk_size=2000):
+        self._chunks = dict()
         self._raw_dir = raw_dir
         self._processed_dir = processed_dir
         self._max_chunk_size = max_chunk_size
@@ -32,6 +33,14 @@ class ChunkManager:
         self._processed_dir.mkdir(parents=True, exist_ok=True)
         self._raw_dir.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def all_chunks(self):
+        formated_chunks = dict()
+        for chunks in self._chunks.values():
+            for chunk in chunks:
+                formated_chunks[chunk.chunk_id] = chunk
+        return formated_chunks
+
     def run(self):
         self._discover_data_files()
         chunkdiff = self._track_diff()
@@ -45,15 +54,26 @@ class ChunkManager:
 
     def _chunk_files(self, chunkdiff):
         output_path = self._processed_dir / "chunks.pkl"
-        need_chunking = chunkdiff.new_files | chunkdiff.changed_chunks
+        need_chunking = chunkdiff.added_files | chunkdiff.changed_files
+        if output_path.exists():
+            try:
+                self._chunks = pickle.loads(output_path.read_bytes())
+            except Exception:
+                self._chunks = dict()
+        else:
+            self._chunks = dict()
 
-        with output_path.open("rb") as file_obj:
-            for path in need_chunking:
-                extension = path.suffix.lower()
-                chunker = self._supported_files[extension]
-                chunks = chunker.chunk(path)
-                for chunk in chunks:
-                    pickle.dump(chunk, file_obj)
+        for path in chunkdiff.removed_files:
+            self._chunks.pop(path, None)
+
+        for path in need_chunking:
+            extension = path.suffix.lower()
+            chunker = self._supported_files[extension]
+            chunks = chunker.chunk(path)
+            self._chunks[path] = chunks
+
+        with output_path.open('wb') as out_file:
+            pickle.dump(self._chunks, out_file)
 
     def _track_diff(self):
         pkl = self._processed_dir / "hashed_files.pkl"
@@ -92,7 +112,7 @@ class ChunkManager:
         file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
         return file_hash
 
-    def _save_processed_state(self):
+    def save_processed_state(self):
         for path, file_hash in self._cur_processed.items():
             if not file_hash:
                 self._cur_processed[path] = self._hash_file(path)
