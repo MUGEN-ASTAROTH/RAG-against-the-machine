@@ -1,10 +1,13 @@
-from src.indexing.base import BaseIndex
 import re
 from collections import Counter, defaultdict
 import math
+import pickle
+
+from src.indexing.base import BaseIndex
+
 
 class BM25Index(BaseIndex):
-    def __init__(self, k1 = 1.5, b = 0.75):
+    def __init__(self, k1=1.5, b=0.75):
         self._k1 = k1
         self._b = b
         self._chunks = {}
@@ -12,6 +15,7 @@ class BM25Index(BaseIndex):
         self._doc_lengths: dict[int, int] = {}
         self._avgdl: float = 0.0
         self._idf = {}
+        self._total_tokens_len = 0
 
     def _tokenize(self, text):
         if not text:
@@ -30,7 +34,7 @@ class BM25Index(BaseIndex):
                 tokens.extend(sub)
 
         return tokens
-                
+
     def build(self, chunks):
         if not chunks:
             return
@@ -42,18 +46,15 @@ class BM25Index(BaseIndex):
             chunk_tokens = self._tokenize(chunk.content)
             chunk_len = len(chunk_tokens)
             chunks_len += chunk_len
-            self._doc_lengths[chunk_id] = chunk_len 
+            self._doc_lengths[chunk_id] = chunk_len
             counter = Counter(chunk_tokens)
             for token, fr in counter.items():
                 self._inverted_index[token][chunk_id] = fr
 
         self._avgdl = chunks_len / len(self._chunks)
-        N = len(self._chunks)
+        self._total_tokens_len = chunks_len
 
-        for word, postings in self._inverted_index.items():
-            df = len(postings)
-            score = math.log(((N - df + 0.5) / (df + 0.5)) + 1)
-            self._idf[word] = score
+        self._calc_idf()
 
     def search(self, query, top_k):
         if not query:
@@ -79,3 +80,90 @@ class BM25Index(BaseIndex):
 
         top_chunk_ids = sorted(scored_chunks, key=scored_chunks.get, reverse=True)[:top_k]
         return [(self._chunks[cid], scored_chunks[cid]) for cid in top_chunk_ids]
+
+    def save(self, path):
+        states = {
+            'chunks': self._chunks,
+            'k1': self._k1,
+            'b': self._b,
+            'inverted_index': self._inverted_index,
+            'doc_lengths': self._doc_lengths,
+            'avgdl': self._avgdl,
+            'idf': self._idf,
+            'tokens_len': self._total_tokens_len
+        }
+
+        with path.open('wb') as out_file:
+            pickle.dump(states, out_file)
+
+    def load(self, path):
+        try:
+            bm25_states = pickle.load(path.open('rb'))
+        except OSError:
+            bm25_states = dict()
+
+        if not bm25_states:
+            return False
+
+        self._chunks = bm25_states['chunks']
+        self._k1 = bm25_states['k1']
+        self._b = bm25_states['b']
+        self._inverted_index = defaultdict(dict, bm25_states['inverted_index'])
+        self._doc_lengths = bm25_states['doc_lengths']
+        self._avgdl = bm25_states['avgdl']
+        self._idf = bm25_states['idf']
+        self._total_tokens_len = bm25_states['tokens_len']
+        return True
+
+    def add_documents(self, chunks):
+        if not chunks:
+            return
+
+        total_len = self._total_tokens_len
+        for chunk_id, chunk in chunks:
+            tokens = self._tokenize(chunk.content)
+            tokens_len = len(tokens)
+            total_len += tokens_len
+            self._doc_lengths[chunk_id] = tokens_len
+            counter = Counter(tokens)
+            for token, fr in counter.items():
+                if token in self._inverted_index and chunk_id in self._inverted_index[token]:
+                    self._inverted_index[token][chunk_id] += fr
+                else:
+                    self._inverted_index[token][chunk_id] = fr
+            self._chunks[chunk_id] = chunk
+
+            self._avgdl = total_len / len(self._chunks)
+            self._total_tokens_len = tokens_len
+
+            self._calc_idf()
+
+    def _calc_idf(self):
+        N = len(self._chunks)
+        for word, postings in self._inverted_index.items():
+            df = len(postings)
+            score = math.log(((N - df + 0.5) / (df + 0.5)) + 1)
+            self._idf[word] = score
+
+    def remove_documents(self, chunks):
+        if not chunks:
+            return
+
+        for chunk_id, chunk in chunks:
+            if chunk_id not in self._chunks:
+                continue
+            tokens = self._tokenize(chunk.content)
+            self._total_tokens_len = max(0, self._total_tokens_len - len(tokens))
+            self._doc_lengths.pop(chunk_id, None)
+            tokens = set(tokens)
+            for token in tokens:
+                postings = self._inverted_index.get(token)
+                if postings is not None:
+                    postings.pop(chunk_id, None)
+                    if not postings:
+                        self._inverted_index.pop(token, None)
+            self._chunks.pop(chunk_id, None)
+
+        self._avgdl = (self._total_tokens_len / len(self._chunks)) if self._chunks else 0.0
+
+        self._calc_idf()
