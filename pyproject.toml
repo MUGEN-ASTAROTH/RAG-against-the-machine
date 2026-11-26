@@ -8,8 +8,10 @@ dependencies = [
     "fire>=0.7.1",
     "flake8>=7.3.0",
     "mypy>=2.3.0",
+    "numpy>=2.5.5",
     "pydantic>=2.13.4",
     "rank-bm25>=0.2.2",
     "semantic-text-splitter>=0.33.3",
+    "sentence-transformers>=6.3.0",
     "tqdm>=4.70.0",
 ]

@@ -1,6 +1,6 @@
 from src.chunking.manager import ChunkManager
 from pathlib import Path
-from src.indexing.bm25 import BM25Index
+from src.indexing.vector import VectorIndex
 import time
 # chunker = DocumentChunker()
 # chunks = chunker.chunk(Path("test.txt"))
@@ -22,15 +22,15 @@ m = ChunkManager(
     Path("data/raw"),
     Path("data/clean")
 )
-bm = BM25Index()
-diff = m.run()
+bm = VectorIndex()
+m.run()
 # print(len(diff.added_files), len(diff.removed_files), len(diff.changed_files))
-# bm.build(m.all_chunks)
-# ret = bm.search("What activation formats does the fused batched MoE layer return in vLLM?", 5)
+bm.build(m.all_chunks)
+ret = bm.search("What activation formats does the fused batched MoE layer return in vLLM?", 5)
 end = time.perf_counter()
-# for chunk, score in ret:
-#     print(chunk.file_path, score)
-#     print('*' * 300)
+for score, chunk in ret:
+    print(score, chunk.content)
+    print('*' * 300)
 
 runtime = end - start
 

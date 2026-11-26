@@ -79,7 +79,7 @@ class BM25Index(BaseIndex):
                     scored_chunks[chunk_id] = term_score
 
         top_chunk_ids = sorted(scored_chunks, key=scored_chunks.get, reverse=True)[:top_k]
-        return [(self._chunks[cid], scored_chunks[cid]) for cid in top_chunk_ids]
+        return [(scored_chunks[cid], self._chunks[cid]) for cid in top_chunk_ids]
 
     def save(self, path):
         states = {
@@ -98,7 +98,8 @@ class BM25Index(BaseIndex):
 
     def load(self, path):
         try:
-            bm25_states = pickle.load(path.open('rb'))
+            with path.open('rb') as out_file:
+                bm25_states = pickle.load(out_file)
         except OSError:
             bm25_states = dict()
 
@@ -120,7 +121,7 @@ class BM25Index(BaseIndex):
             return
 
         total_len = self._total_tokens_len
-        for chunk_id, chunk in chunks:
+        for chunk_id, chunk in chunks.items():
             tokens = self._tokenize(chunk.content)
             tokens_len = len(tokens)
             total_len += tokens_len
@@ -133,10 +134,10 @@ class BM25Index(BaseIndex):
                     self._inverted_index[token][chunk_id] = fr
             self._chunks[chunk_id] = chunk
 
-            self._avgdl = total_len / len(self._chunks)
-            self._total_tokens_len = tokens_len
+        self._avgdl = total_len / len(self._chunks)
+        self._total_tokens_len = total_len
 
-            self._calc_idf()
+        self._calc_idf()
 
     def _calc_idf(self):
         N = len(self._chunks)
@@ -149,7 +150,7 @@ class BM25Index(BaseIndex):
         if not chunks:
             return
 
-        for chunk_id, chunk in chunks:
+        for chunk_id, chunk in chunks.items():
             if chunk_id not in self._chunks:
                 continue
             tokens = self._tokenize(chunk.content)
