@@ -1,6 +1,4 @@
 from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity
-import heapq as hq
 import numpy as np
 
 from src.indexing.base import BaseIndex
@@ -23,7 +21,6 @@ class VectorIndex(BaseIndex):
             sentences.append(chunk.content)
 
         self._embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
-
 
     def search(self, query, top_k):
         if not query or self._embeddings is None:

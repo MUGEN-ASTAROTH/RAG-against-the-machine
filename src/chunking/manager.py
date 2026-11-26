@@ -41,6 +41,10 @@ class ChunkManager:
                 formated_chunks[chunk.chunk_id] = chunk
         return formated_chunks
 
+    @property
+    def chunk_map(self):
+        return self._chunks
+
     def run(self):
         self._discover_data_files()
         chunkdiff = self._track_diff()
