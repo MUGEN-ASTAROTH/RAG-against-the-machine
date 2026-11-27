@@ -7,17 +7,19 @@ from src.indexing.base import BaseIndex
 class VectorIndex(BaseIndex):
     def __init__(self):
         self._model = SentenceTransformer('all-MiniLM-L6-v2')
+        self._embeddings = None
+        self._chunks = dict()
+        self._chunk_ids = []
 
     def build(self, chunks):
         if not chunks:
             return
 
         self._chunks = chunks
-        self._index_map = {}
         sentences = []
 
-        for index, (_, chunk) in enumerate(self._chunks.items()):
-            self._index_map[index] = chunk
+        for cid, chunk in self._chunks.items():
+            self._chunk_ids.append(cid)
             sentences.append(chunk.content)
 
         self._embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
@@ -31,4 +33,33 @@ class VectorIndex(BaseIndex):
 
         top_indices = np.argsort(-scores)[:top_k]
 
-        return [(scores[top], self._index_map[top]) for top in top_indices]
+        return [(scores[top], self._chunks[self._chunk_ids[top]]) for top in top_indices]
+
+    def add_documents(self, chunks):
+        if not chunks:
+            return
+
+        sentences = []
+
+        index = len(self._chunks)
+        for chunk_id, chunk in chunks.items():
+            self._chunk_ids.append(chunk_id)
+            self._chunks[chunk_id] = chunk
+            sentences.append(chunk.content)
+            index += 1
+
+        new_embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
+        if self._embeddings is None or len(self._embeddings) == 0:
+            self._embeddings = new_embeddings
+        else:
+            self._embeddings = np.vstack([self._embeddings, new_embeddings])
+
+    def remove_documents(self, chunks):
+        if not chunks:
+            return
+
+        keep_idx = [i for i, cid in enumerate(self._chunk_ids) if cid not in chunks]
+        self._embeddings = self._embeddings[keep_idx] if keep_idx else None
+        self._chunk_ids = [self._chunk_ids[i] for i in keep_idx]
+        for cid in chunks:
+            self._chunks.pop(cid, None)

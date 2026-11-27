@@ -17,6 +17,11 @@ class BM25Index(BaseIndex):
         self._avgdl: float = 0.0
         self._idf = {}
         self._total_tokens_len = 0
+        self._chunks = dict()
+
+    @property
+    def chunks(self):
+        return self._chunks
 
     def _tokenize(self, text):
         if not text:

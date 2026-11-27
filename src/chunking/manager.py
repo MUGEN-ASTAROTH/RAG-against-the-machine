@@ -13,6 +13,9 @@ class ChunkDiff:
     changed_files: set = field(default_factory=set)
     removed_files: set = field(default_factory=set)
 
+    @property
+    def any_changes(self):
+        return self.added_files or self.changed_files or self.removed_files
 
 class ChunkManager:
 
@@ -41,10 +44,6 @@ class ChunkManager:
                 formated_chunks[chunk.chunk_id] = chunk
         return formated_chunks
 
-    @property
-    def chunk_map(self):
-        return self._chunks
-
     def run(self):
         self._discover_data_files()
         chunkdiff = self._track_diff()
@@ -52,6 +51,7 @@ class ChunkManager:
         return chunkdiff
 
     def _discover_data_files(self):
+        self._cur_processed = dict()
         for item in self._raw_dir.rglob("*"):
             if item.is_file() and item.suffix.lower() in self._supported_files:
                 self._cur_processed.update({item: None})
@@ -67,17 +67,18 @@ class ChunkManager:
         else:
             self._chunks = dict()
 
-        for path in chunkdiff.removed_files:
-            self._chunks.pop(path, None)
+        if chunkdiff.any_changes or not self._chunks:
+            for path in chunkdiff.removed_files:
+                self._chunks.pop(path, None)
 
-        for path in need_chunking:
-            extension = path.suffix.lower()
-            chunker = self._supported_files[extension]
-            chunks = chunker.chunk(path)
-            self._chunks[path] = chunks
+            for path in need_chunking:
+                extension = path.suffix.lower()
+                chunker = self._supported_files[extension]
+                chunks = chunker.chunk(path)
+                self._chunks[path] = chunks
 
-        with output_path.open('wb') as out_file:
-            pickle.dump(self._chunks, out_file)
+            with output_path.open('wb') as out_file:
+                pickle.dump(self._chunks, out_file)
 
     def _track_diff(self):
         pkl = self._processed_dir / "hashed_files.pkl"

@@ -3,34 +3,7 @@ from src.indexing.bm25 import BM25Index
 from src.indexing.vector import VectorIndex
 
 from pathlib import Path
-import threading
-import queue
-
-
-class Worker:
-    def __init__(self):
-        self.tasks = None
-
-        self._thread = threading.Thread(
-            target=self._run
-        )
-
-    def _run(self):
-        while self.target is None:
-            threading.Event().wait(0.1)
-
-        while not self._tasks.empty():
-            func, args, kwargs = self._tasks.get()
-
-            func(*args, **kwargs)
-
-            self._tasks.task_done()
-
-    def start(self):
-        self._thread.start()
-
-    def set_tasks(self, tasks):
-        self._tasks = tasks
+from concurrent.futures import ThreadPoolExecutor
 
 
 class IndexManager:
@@ -42,29 +15,56 @@ class IndexManager:
         self._processed_dir.mkdir(parents=True, exist_ok=True)
         self._chunker = ChunkManager(self._raw_dir, self._processed_dir, self._max_chunk_size)
         self._indexers = [BM25Index(), VectorIndex()]
+        self._loaded = False
 
-    def _index_corpus(self):
+    def add_indexer(self, indexer):
+        self._indexers.append(indexer)
+
+    def index_corpus(self):
+        if not self._indexers:
+            return
+
         diff = self._chunker.run()
-        for indexer in self._indexers:
-            worker = Worker()
-            worker.set_tasks(self._apply_diff(indexer, diff))
+        with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
+            futures = [
+                executor.submit(self._apply_diff, indexer, diff)
+                for indexer in self._indexers
+            ]
+            for future in futures:
+                future.result()
+        self._chunker.save_processed_state()
+        self._loaded = True
 
     def _apply_diff(self, indexer, diff):
-        tasks = queue.Queue()
         if indexer.load():
-            removed_chunks = {}
-            added_chunks = {}
-            chunks_map = indexer.chunk_map
-            added = diff.added_files
+            if not diff.any_changes:
+                return
+            added = diff.added_files | diff.changed_files
             removed = diff.changed_files | diff.removed_files
-            for path, chunks in chunks_map.items():
-                if path in removed:
-                    removed_chunks.update(chunks)
-                elif path in added:
-                    added_chunks.update(chunks)
-            tasks.put((indexer.remove_documents, (removed_chunks), {}))
-            tasks.put((indexer.add_documents, (added_chunks), {}))
+            removed_chunks = {cid: chunk for cid, chunk in indexer.chunks.items() if
+            Path(chunk.file_path) in removed}
+            added_chunks = {cid: chunk for cid, chunk in self._chunker.all_chunks.items() if
+            Path(chunk.file_path) in added}
+            indexer.remove_documents(removed_chunks)
+            indexer.add_documents(added_chunks)
         else:
-            tasks.put((indexer.build, (self._chunker.all_chunks), {}))
-        tasks.put((indexer.save, (), {}))
-        return tasks
+            indexer.build(self._chunker.all_chunks)
+
+        indexer.save()
+
+    def search(self, query, top_k):
+        if not self._indexers:
+            return []
+
+        if not self._loaded:
+            self.index_corpus()
+
+        top_chunks = []
+        with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
+            futures = [
+                executor.submit(indexer.search, query, top_k)
+                for indexer in self._indexers
+            ]
+            for future in futures:
+                top_chunks.append(future.result())
+        return top_chunks
