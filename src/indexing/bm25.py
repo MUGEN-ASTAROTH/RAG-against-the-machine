@@ -88,7 +88,7 @@ class BM25Index(BaseIndex):
         return [(scored_chunks[cid], self._chunks[cid]) for cid in top_chunk_ids]
 
     def save(self):
-        path = Path('data/processed') / 'bm25_index.pkl'
+        path = Path('data/processed/bm25_index.pkl')
         states = {
             'chunks': self._chunks,
             'k1': self._k1,
@@ -104,7 +104,7 @@ class BM25Index(BaseIndex):
             pickle.dump(states, out_file)
 
     def load(self):
-        path = Path('data/processed') / 'bm25_index.pkl'
+        path = Path('data/processed/bm25_index.pkl')
         try:
             with path.open('rb') as out_file:
                 bm25_states = pickle.load(out_file)

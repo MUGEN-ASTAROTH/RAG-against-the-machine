@@ -1,5 +1,7 @@
 from sentence_transformers import SentenceTransformer
 import numpy as np
+from pathlib import Path
+import pickle
 
 from src.indexing.base import BaseIndex
 
@@ -10,6 +12,10 @@ class VectorIndex(BaseIndex):
         self._embeddings = None
         self._chunks = dict()
         self._chunk_ids = []
+
+    @property
+    def chunks(self):
+        return self._chunks
 
     def build(self, chunks):
         if not chunks:
@@ -63,3 +69,31 @@ class VectorIndex(BaseIndex):
         self._chunk_ids = [self._chunk_ids[i] for i in keep_idx]
         for cid in chunks:
             self._chunks.pop(cid, None)
+
+    def load(self):
+        path = Path('data/processed/vector_index.pkl')
+        try:
+            with path.open("rb") as file_obj:
+                vector_states = pickle.load(file_obj)
+        except OSError:
+            vector_states = dict()
+
+        if not vector_states:
+            return False
+
+        self._chunk_ids = vector_states["chunk_ids"]
+        self._chunks = vector_states["chunks"]
+        self._embeddings = vector_states["embeddings"]
+        return True
+
+    def save(self):
+        path = Path('data/processed/vector_index.pkl')
+
+        vector_states = {
+            "embeddings": self._embeddings,
+            "chunks": self._chunks,
+            "chunk_ids": self._chunk_ids
+        }
+
+        with path.open('wb') as out_file:
+            pickle.dump(vector_states, out_file)

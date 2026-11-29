@@ -1,7 +1,8 @@
+from src.models.schemas import Chunk
+
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import List
-from src.models.schemas import Chunk
 
 
 class BaseChunker(ABC):

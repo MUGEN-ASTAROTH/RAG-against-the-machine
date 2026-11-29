@@ -1,4 +1,3 @@
-from pathlib import Path
 import pickle
 from dataclasses import dataclass, field
 import hashlib
@@ -16,6 +15,7 @@ class ChunkDiff:
     @property
     def any_changes(self):
         return self.added_files or self.changed_files or self.removed_files
+
 
 class ChunkManager:
 

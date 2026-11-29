@@ -41,10 +41,8 @@ class IndexManager:
                 return
             added = diff.added_files | diff.changed_files
             removed = diff.changed_files | diff.removed_files
-            removed_chunks = {cid: chunk for cid, chunk in indexer.chunks.items() if
-            Path(chunk.file_path) in removed}
-            added_chunks = {cid: chunk for cid, chunk in self._chunker.all_chunks.items() if
-            Path(chunk.file_path) in added}
+            removed_chunks = {cid: chunk for cid, chunk in indexer.chunks.items() if Path(chunk.file_path) in removed}
+            added_chunks = {cid: chunk for cid, chunk in self._chunker.all_chunks.items() if Path(chunk.file_path) in added}
             indexer.remove_documents(removed_chunks)
             indexer.add_documents(added_chunks)
         else:
