@@ -37,7 +37,6 @@ class ContextAugmenter:
 
         return context
 
-
     def build_messages(self, query: str, context: str) -> list[dict[str, str]]:
         system_prompt = (
             "You are a concise technical assistant for the vLLM codebase. "
@@ -59,4 +58,3 @@ class ContextAugmenter:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-
