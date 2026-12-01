@@ -2,4 +2,5 @@ from abc import ABC
 
 
 class BaseLLM(ABC):
-    pass
+    def __init__(self, llm):
+        self._model = llm

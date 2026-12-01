@@ -1,29 +1,62 @@
 class ContextAugmenter:
-    def __init__(self, max_tokens):
+    def __init__(self, max_tokens=4000):
         self._max_tokens = max_tokens
 
-    def format_context(sources):
+    def format_context(self, sources, tokenizer):
         if not sources:
             return ""
+
         formated_context = dict()
+        tokens_counter = 0
         for chunk in sources:
+            chunk_tokens = len(tokenizer(chunk.content))
+            if tokens_counter + chunk_tokens > self._max_tokens and tokens_counter > 0:
+                break
             cur_start, cur_end = chunk.first_character_index, chunk.last_character_index
             if chunk.file_path in formated_context:
-                prev_start, prev_end = formated_context[chunk.file_path][1]
+                prev_start, prev_end = formated_context[chunk.file_path][-1][1]
                 if prev_start < cur_start <= prev_end or cur_start == prev_end + 1:
                     overlapping_start = cur_start - prev_start
-                    new_content = formated_context[chunk.file_path][0][:overlapping_start] + chunk.content
-                    formated_context[chunk.file_path][0] = new_content
-                    formated_context[chunk.file_path][1] = (prev_start, cur_end)
+                    new_content = formated_context[chunk.file_path][-1][0][:overlapping_start] + chunk.content
+                    formated_context[chunk.file_path][-1] = [new_content, (prev_start, cur_end)]
                 else:
-                    s, e = chunk.first_character_index, chunk.last_character_index
-                    formated_context[chunk.file_path] = [chunk.content, (s, e)]
+                    formated_context[chunk.file_path].append([chunk.content, (cur_start, cur_end)])
+            else:
+                s, e = chunk.first_character_index, chunk.last_character_index
+                formated_context[chunk.file_path] = [[chunk.content, (s, e)]]
+            tokens_counter += chunk_tokens
 
-        return "".join(
-            f"[{source_n + 1}] {file_name} ('start offset:' {data[1][0]} 'end offset:' {data[1][1]})\n{data[0]}{'\n' if data[data[1][1]] != '\n' else ''}"
-            for source_n, (file_name, data) in enumerate(formated_context.items())
+        context = ''
+        idx = 1
+        for chunk_file, data in formated_context.items():
+            for content, offsets in data:
+                header = f"[{idx}] {chunk_file} (start offset: {offsets[0]}, end offset: {offsets[1]})\n"
+                body = f"{content}{'\n' if not content.endswith('\n') else ''}"
+                context += header + body
+                idx += 1
+
+        return context
+
+
+    def build_messages(self, query: str, context: str) -> list[dict[str, str]]:
+        system_prompt = (
+            "You are a concise technical assistant for the vLLM codebase. "
+            "Answer using ONLY the provided context snippets. "
+            "Mention the relevant file path when helpful. "
+            "If the context does not contain the answer, say so clearly and do not guess."
         )
 
+        if not context.strip():
+            user_prompt = f"No relevant context was found.\n\nQuestion: {query}"
+        else:
+            user_prompt = (
+                f"Context:\n{context}\n"
+                f"---\n"
+                f"Question: {query}"
+            )
 
-    def build_prompt(query, context):
-        pass
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+

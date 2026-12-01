@@ -9,10 +9,10 @@ class HybridRetriever(BaseRetriever):
         self._indexmanager = indexmanager
         self._rrf_k = rrf_k
         self._weight = weight
-        self._indexmanager.run()
+        self._indexmanager.index_corpus()
 
     def retrieve(self, query, k):
-        raw_retrieved = self._indexmanager.search(query, k)
+        raw_retrieved = self._indexmanager.search(query, max(k * 3, 20))
         formated_chunks = self._format_chunks_for_rrf(raw_retrieved)
         heap = []
         hq.heapify_max(heap)
