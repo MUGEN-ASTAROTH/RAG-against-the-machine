@@ -8,7 +8,6 @@ dependencies = [
     "accelerate>=1.16.0",
     "fire>=0.7.1",
     "flake8>=7.3.0",
-    "llm-sdk",
     "mypy>=2.3.0",
     "numpy>=2.5.5",
     "pydantic>=2.13.4",
@@ -17,11 +16,3 @@ dependencies = [
     "sentence-transformers>=6.3.0",
     "tqdm>=4.70.0",
 ]
-
-[tool.uv.workspace]
-members = [
-    "llm_sdk",
-]
-
-[tool.uv.sources]
-llm-sdk = { workspace = true, editable = true }

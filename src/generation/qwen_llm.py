@@ -1,49 +1,48 @@
 from src.generation.basellm import BaseLLM
 
-from llm_sdk import Small_LLM_Model
-import numpy as np
-
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
 
 class QwenLLM(BaseLLM):
-    def __init__(self, llm):
-        super().__init__(Small_LLM_Model())
+    def __init__(self):
+        model_name = "Qwen/Qwen3-0.6B"
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+        llm = AutoModelForCausalLM.from_pretrained(
+            model_name,
+            torch_dtype="auto",
+            device_map="auto"
+        )
+        super().__init__(llm, tokenizer)
 
-    def answer(self, messages):
-        prompt = self._apply_chat_template(messages, tokenize=True)
+    def answer(self, messages, enable_thinking=False):
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=enable_thinking
+        )
 
-        stop_tokens = {
-            tuple(self._model.tokenize('<|im_end|>')),
-            tuple(self._model.tokenize('<|endoftext|>'))
-        }
+        model_inputs = self._tokenizer.encode(
+            text,
+            return_tensors="pt",
+            add_special_tokens=False
+        ).to(self._model.device)
 
-        last_token = tuple()
-        generated_tokens = []
+        with torch.no_grad():
+            generated_tokens = self._model.generate(
+                inputs=model_inputs,
+                max_new_tokens=512,
+                do_sample=False,
+            )
 
-        while last_token not in stop_tokens:
-            logits = np.array(self._model.get_logits_from_input_ids(
-                prompt + generated_tokens
-            ))
+        answer_tokens = generated_tokens[0][len(model_inputs[0]):].tolist()
 
-            top_token = np.argmax(logits)
+        answer = self._tokenizer.decode(
+            answer_tokens,
+            skip_special_tokens=True
+        )
 
-            generated_tokens.append(top_token)
-
-            last_token = tuple(top_token)
-
-        return self._model.decode(generated_tokens)
+        return answer.strip()
 
     def tokenize(self, text):
-        return self._model.encode(text).numpy().ravel().tolist()
-
-    def apply_chat_template(self, messages, tokenize: bool = False, enable_thinking: bool = False):
-        template = ''
-
-        for message in messages:
-            template += f"<|im_start|>{message['role']}\n{message['content']}<|im_end|>\n"
-
-        if enable_thinking:
-            template += '<think>\n<|im_start|>assistant\n'
-        else:
-            template += '<think>\n\n</think>\n<|im_start|>assistant\n'
-
-        return template if not tokenize else self.tokenize(template)
+        return self._tokenizer.encode(text)

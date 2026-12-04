@@ -24,10 +24,10 @@ class AnswerGenerator:
                 retrieved_chunks = self._build_chunks(query.retrieved_sources)
                 retrieved_sources = query.retrieved_sources
 
-        context = self._augmenter.format_context(retrieved_chunks, self._llm.tokenizer)
+        context = self._augmenter.format_context(retrieved_chunks, self._llm.tokenize)
         messages = self._augmenter.build_messages(query.question, context)
 
-        answer = self._llm.generate(messages)
+        answer = self._llm.answer(messages)
 
         return models.MinimalAnswer(
             question_id=query.question_id,
