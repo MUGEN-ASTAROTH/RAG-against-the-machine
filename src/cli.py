@@ -34,7 +34,7 @@ class RAGCLI:
 
     def _get_retriever(self) -> BaseRetriever:
         """Lazily create and return the HybridRetriever instance."""
-        return HybridRetriever(self._index_manager) 
+        return HybridRetriever(self._index_manager)
 
     def _get_generator(self, with_retriever: bool = True) -> AnswerGenerator:
         """Lazily create and return the AnswerGenerator instance."""
@@ -80,13 +80,12 @@ class RAGCLI:
         if not k:
             k = 10
 
-        if not hasattr(self, "_index_manager"):
-            raise
+        if self._index_manager is None:
+            self._index_manager = self._get_index_manager()
 
         self._retriever = self._get_retriever()
 
         top_chunk = self._retriever.retrieve(query, k)
-
 
     def search_dataset(
         self,
@@ -95,11 +94,49 @@ class RAGCLI:
         save_directory: str = "data/output/search_results",
     ) -> None:
         """Search all questions in a dataset and save StudentSearchResults JSON."""
-        pass
+        # if not dataset_path:
+        #     raise
+
+        # if not save_directory:
+        #     raise
+
+        # if not k:
+        #     k = 10
+
+        # dataset_path = Path(dataset_path)
+        # save_directory = Path(save_directory)
+
+        # if self._llm is None:
+        #     self._llm = QwenLLM()
+
+        # if 
+
+        # self._generator.generate_dataset_answers()
 
     def answer(self, query: str, k: int = 5) -> None:
         """Retrieve context and generate an answer for a single query."""
-        pass
+        if not query:
+            raise
+
+        if 0 <= k:
+            k = 10
+
+        if self._llm is None:
+            self._llm = QwenLLM()
+
+        if self._index_manager is None:
+            self._index_manager = self._get_index_manager()
+
+        if self._retriever is None:
+            self._get_retriever()
+
+        if self._generator is None:
+            self._generator = self._get_generator()
+
+        answers = self._generator.generate_answer(
+            query,
+            k
+        )
 
     def answer_dataset(
         self,
@@ -107,6 +144,26 @@ class RAGCLI:
         save_directory: str = "data/output/search_results_and_answer",
     ) -> None:
         """Generate grounded answers for an existing StudentSearchResults JSON."""
+
+        if not student_search_results_path:
+            raise
+
+        if not save_directory:
+            raise
+
+        student_search_results_path = Path(student_search_results_path)
+        save_directory = Path(save_directory)
+
+        if self._llm is None:
+            self._llm = QwenLLM()
+
+        if self._generator is None:
+            self._generator = self._get_generator(False)
+
+        res = self._generator.generate_dataset_answers(
+            student_search_results_path,
+            save_directory
+        )
         pass
 
     def evaluate(
@@ -115,4 +172,25 @@ class RAGCLI:
         dataset_path: str,
     ) -> None:
         """Compute and display Recall@k against a ground-truth dataset."""
-        pass
+
+        if not student_search_results_path:
+            raise
+
+        if not dataset_path:
+            raise
+
+        student_search_results_path = Path(student_search_results_path)
+        dataset_path = Path(dataset_path)
+
+        recall = self._evaluator.evaluate_dataset(
+            student_search_results_path,
+            dataset_path
+        )
+        is_valid = bool(recall)
+
+        print("Student data is valid: ", is_valid)
+
+        if is_valid:
+            print("Evaluation Results")
+            print("=" * 50)
+            print(" ".join(f"{key}: {value:.3f}" for key, value in recall.items()))

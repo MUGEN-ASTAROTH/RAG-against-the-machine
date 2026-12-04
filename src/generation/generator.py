@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import tqdm
 
+
 class AnswerGenerator:
     def __init__(self, llm, retriever=None):
         self._llm = llm
@@ -12,7 +13,7 @@ class AnswerGenerator:
         self._augmenter = ContextAugmenter()
         self._seen_files = dict()
 
-    def generate_answer(self, query: str | models.UnansweredQuestion | models.MinimalSearchResults, k: int=5):
+    def generate_answer(self, query: str | models.UnansweredQuestion | models.MinimalSearchResults, k: int=10):
         if isinstance(query, str):
             query = models.UnansweredQuestion(question=query)
 
@@ -47,8 +48,8 @@ class AnswerGenerator:
             answered.append(self.generate_answer(minimal_search, search_result.k))
 
         result = models.StudentSearchResultsAndAnswer(
-        search_results=answered,
-        k=search_result.k,
+            search_results=answered,
+            k=search_result.k,
         )
 
         save_dir.mkdir(parents=True, exist_ok=True)
