@@ -8,7 +8,7 @@ from src.indexing.base import BaseIndex
 
 class VectorIndex(BaseIndex):
     def __init__(self):
-        self._model = SentenceTransformer('all-MiniLM-L6-v2')
+        self._model = SentenceTransformer('BAAI/bge-small-en-v1.5')
         self._embeddings = None
         self._chunks = dict()
         self._chunk_ids = []
