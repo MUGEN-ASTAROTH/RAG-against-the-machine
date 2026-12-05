@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Optional
+from tqdm import tqdm
 
 from src.evaluation.evaluator import RecallEvaluator
 from src.generation.basellm import BaseLLM
@@ -8,6 +9,7 @@ from src.generation.qwen_llm import QwenLLM
 from src.indexing.manager import IndexManager
 from src.retrieval.base import BaseRetriever
 from src.retrieval.hybrid import HybridRetriever
+import src.models.schemas as models
 
 
 class RAGCLI:
@@ -39,7 +41,7 @@ class RAGCLI:
     def _get_generator(self, with_retriever: bool = True) -> AnswerGenerator:
         """Lazily create and return the AnswerGenerator instance."""
         return AnswerGenerator(
-            QwenLLM(),
+            self._llm,
             self._retriever if with_retriever else None
         )
 
@@ -62,30 +64,43 @@ class RAGCLI:
         if not raw_dir:
             raw_dir = "data/raw"
 
-        if isinstance(raw_dir, str):
-            raw_dir = Path(raw_dir)
+        raw_dir_path = Path(raw_dir)
 
-        self._index_manager = self._get_index_manager(
-            raw_dir,
-            max_chunk_size
+        if self._index_manager is None:
+            self._index_manager = self._get_index_manager(
+                raw_dir_path,
+                max_chunk_size
             )
 
         self._index_manager.index_corpus()
+        print("Ingestion complete! Indices saved under data/processed/")
 
     def search(self, query: str, k: int = 10) -> None:
         """Retrieve and display the top-k sources for a single query."""
         if not query:
             raise
 
-        if not k:
+        if 0 >= k:
             k = 10
 
-        if self._index_manager is None:
-            self._index_manager = self._get_index_manager()
+        if self._retriever is None:
+            if self._index_manager is None:
+                self._index_manager = self._get_index_manager()
 
-        self._retriever = self._get_retriever()
+            self._retriever = self._get_retriever()
 
-        top_chunk = self._retriever.retrieve(query, k)
+        top_chunks = self._retriever.retrieve(query, k)
+        if not top_chunks:
+            print("No relevant sources found.")
+            return
+
+        for idx, chunk in enumerate(top_chunks, start=1):
+            print(
+                f"[{idx}] {chunk.file_path} "
+                f"({chunk.first_character_index}:{chunk.last_character_index})"
+            )
+            preview = chunk.content.strip().replace("\n", " ")[:160]
+            print(f"    {preview}...")
 
     def search_dataset(
         self,
@@ -94,49 +109,83 @@ class RAGCLI:
         save_directory: str = "data/output/search_results",
     ) -> None:
         """Search all questions in a dataset and save StudentSearchResults JSON."""
-        # if not dataset_path:
-        #     raise
+        if not dataset_path:
+            raise
 
-        # if not save_directory:
-        #     raise
+        if not save_directory:
+            save_directory = "data/output/search_results"
 
-        # if not k:
-        #     k = 10
+        if 0 >= k:
+            k = 10
 
-        # dataset_path = Path(dataset_path)
-        # save_directory = Path(save_directory)
+        dataset_file: Path = Path(dataset_path)
+        if not dataset_file.is_file():
+            raise
 
-        # if self._llm is None:
-        #     self._llm = QwenLLM()
+        target_dir: Path = Path(save_directory)
 
-        # if 
+        if self._retriever is None:
+            if self._index_manager is None:
+                self._index_manager = self._get_index_manager()
 
-        # self._generator.generate_dataset_answers()
+            self._retriever = self._get_retriever()
+
+
+        search_results = list()
+
+        dataset = models.RagDataset.model_validate_json(dataset_file.read_text(encoding='utf-8'))
+        for question in tqdm(dataset.rag_questions,  desc="Searching"):
+            sources = self._retriever.retrieve(question.question, k)
+            sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in sources]
+            search_results.append(
+                models.MinimalSearchResults(
+                    question_id=question.question_id,
+                    question=question.question,
+                    retrieved_sources=sources
+                )
+            )
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        out_path = target_dir / dataset_file.name
+        out_path.write_text(models.StudentSearchResults(
+            search_results=search_results,
+            k=k
+        ).model_dump_json(indent=2), encoding='utf-8')
+        print(f"Saved student_search_results to {out_path}")
 
     def answer(self, query: str, k: int = 5) -> None:
         """Retrieve context and generate an answer for a single query."""
         if not query:
             raise
 
-        if 0 <= k:
+        if 0 >= k:
             k = 10
 
-        if self._llm is None:
-            self._llm = QwenLLM()
-
-        if self._index_manager is None:
-            self._index_manager = self._get_index_manager()
-
-        if self._retriever is None:
-            self._get_retriever()
-
         if self._generator is None:
+            if self._llm is None:
+                self._llm = QwenLLM()
+
+            if self._index_manager is None:
+                self._index_manager = self._get_index_manager()
+
+            if self._retriever is None:
+                self._retriever = self._get_retriever()
+
             self._generator = self._get_generator()
 
-        answers = self._generator.generate_answer(
+        result = self._generator.generate_answer(
             query,
             k
         )
+        print("Answer:")
+        print(result.answer)
+        if result.retrieved_sources:
+            print("\nSources:")
+            for idx, src in enumerate(result.retrieved_sources, start=1):
+                print(
+                    f"  [{idx}] {src.file_path} "
+                    f"({src.first_character_index}:{src.last_character_index})"
+                )
 
     def answer_dataset(
         self,
@@ -149,22 +198,28 @@ class RAGCLI:
             raise
 
         if not save_directory:
+            save_directory = "data/output/search_results_and_answer"
+
+        results_file = Path(student_search_results_path)
+        if not results_file.is_file():
             raise
 
-        student_search_results_path = Path(student_search_results_path)
-        save_directory = Path(save_directory)
-
-        if self._llm is None:
-            self._llm = QwenLLM()
+        target_dir = Path(save_directory)
 
         if self._generator is None:
+            if self._llm is None:
+                self._llm = QwenLLM()
+
             self._generator = self._get_generator(False)
 
-        res = self._generator.generate_dataset_answers(
-            student_search_results_path,
-            save_directory
+        result = self._generator.generate_dataset_answers(
+            results_file,
+            target_dir
         )
-        pass
+        out_path = target_dir / results_file.name
+        print(f"Processed {len(result.search_results)} questions.")
+        print(f"Saved student_search_results_and_answer to {out_path}")
+
 
     def evaluate(
         self,
@@ -179,16 +234,24 @@ class RAGCLI:
         if not dataset_path:
             raise
 
-        student_search_results_path = Path(student_search_results_path)
-        dataset_path = Path(dataset_path)
+        results_file = Path(student_search_results_path)
+        if not results_file.is_file():
+            raise
+
+        dataset_file = Path(dataset_path)
+        if not dataset_file.is_file():
+            raise
+
+        if self._evaluator is None:
+            self._evaluator = self._get_evaluator()
 
         recall = self._evaluator.evaluate_dataset(
-            student_search_results_path,
-            dataset_path
+            results_file,
+            dataset_file
         )
         is_valid = bool(recall)
 
-        print("Student data is valid: ", is_valid)
+        print("Student data is valid:", is_valid)
 
         if is_valid:
             print("Evaluation Results")

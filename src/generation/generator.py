@@ -3,7 +3,7 @@ import src.models.schemas as models
 
 from pathlib import Path
 import json
-import tqdm
+from tqdm import tqdm
 
 
 class AnswerGenerator:
@@ -38,10 +38,10 @@ class AnswerGenerator:
         )
 
     def generate_dataset_answers(self, search_results_path: Path, save_dir: Path):
-        with search_results_path.open('r') as f_obj:
-            search_results = json.load(f_obj)
 
-        search_result = models.StudentSearchResults(**search_results)
+        search_result = models.StudentSearchResults.model_validate_json(
+        search_results_path.read_text(encoding='utf-8')
+        )
         answered = []
 
         for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
