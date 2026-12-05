@@ -1,9 +1,17 @@
 from src.chunking.manager import ChunkManager
 from src.indexing.bm25 import BM25Index
 from src.indexing.vector import VectorIndex
+from src.retrieval.hybrid import RankedChunks
 
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+
+@frozenset(True)
+class WeightedIndexer(dataclass):
+    indexer = object
+    weight = float
 
 
 class IndexManager:
@@ -14,7 +22,10 @@ class IndexManager:
         self._raw_dir.mkdir(parents=True, exist_ok=True)
         self._processed_dir.mkdir(parents=True, exist_ok=True)
         self._chunker = ChunkManager(self._raw_dir, self._processed_dir, self._max_chunk_size)
-        self._indexers = [BM25Index(), VectorIndex()]
+        self._indexers = [
+            WeightedIndexer(BM25Index(), 1.0),
+            WeightedIndexer(VectorIndex(), 0.30)
+            ]
         self._loaded = False
 
     def add_indexer(self, indexer):
@@ -27,7 +38,7 @@ class IndexManager:
         diff = self._chunker.run()
         with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
             futures = [
-                executor.submit(self._apply_diff, indexer, diff)
+                executor.submit(self._apply_diff, indexer.indexer, diff)
                 for indexer in self._indexers
             ]
             for future in futures:
@@ -60,9 +71,9 @@ class IndexManager:
         top_chunks = []
         with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
             futures = [
-                executor.submit(indexer.search, query, top_k)
+                (executor.submit(indexer.indexer.search, query, top_k), indexer.weight)
                 for indexer in self._indexers
             ]
-            for future in futures:
-                top_chunks.append(future.result())
+            for future, indexer_weight in futures:
+                top_chunks.append(RankedChunks(future.result(), indexer_weight))
         return top_chunks

@@ -12,6 +12,7 @@ class VectorIndex(BaseIndex):
         self._embeddings = None
         self._chunks = dict()
         self._chunk_ids = []
+        self._QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
     @property
     def chunks(self):
@@ -26,7 +27,7 @@ class VectorIndex(BaseIndex):
 
         for cid, chunk in self._chunks.items():
             self._chunk_ids.append(cid)
-            sentences.append(chunk.content)
+            sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
 
         self._embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
 
@@ -34,7 +35,7 @@ class VectorIndex(BaseIndex):
         if not query or self._embeddings is None:
             return []
 
-        query_embedding = self._model.encode(query, normalize_embeddings=True)
+        query_embedding = self._model.encode(self._QUERY_PREFIX + query, normalize_embeddings=True)
         scores = self._embeddings @ query_embedding
 
         top_indices = np.argsort(-scores)[:top_k]
@@ -51,7 +52,7 @@ class VectorIndex(BaseIndex):
         for chunk_id, chunk in chunks.items():
             self._chunk_ids.append(chunk_id)
             self._chunks[chunk_id] = chunk
-            sentences.append(chunk.content)
+            sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
             index += 1
 
         new_embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)

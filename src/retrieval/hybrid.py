@@ -1,7 +1,12 @@
 from src.retrieval.base import BaseRetriever
 
-import heapq as hq
-import itertools
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RankedChunks:
+    chunks: list
+    weight: float
 
 
 class HybridRetriever(BaseRetriever):
@@ -12,37 +17,28 @@ class HybridRetriever(BaseRetriever):
         self._indexmanager.index_corpus()
 
     def retrieve(self, query, k):
-        raw_retrieved = self._indexmanager.search(query, max(k * 3, 20))
-        formated_chunks = self._format_chunks_for_rrf(raw_retrieved)
-        heap = []
-        hq.heapify_max(heap)
-        seen = set()
-        tie_break = 0
-        for _, chunk in itertools.chain.from_iterable(raw_retrieved):
-            if chunk.chunk_id in seen:
-                continue
-            score = 0
-            for indexer in formated_chunks:
-                if chunk.chunk_id in formated_chunks[indexer]:
-                    pos = formated_chunks[indexer][chunk.chunk_id][1]
-                    score += self._weight / (self._rrf_k + pos)
-            seen.add(chunk.chunk_id)
-            hq.heappush_max(heap, (score, tie_break, chunk))
-            tie_break += 1
+        ranked_chunks: RankedChunks = self._indexmanager.search(query, max(k * 10, 50))
+        chunks_map = self._mapped_chunks(ranked_chunks)
+        chunks_score = dict()
 
-        safe_pop = min(k, len(heap))
-        return [
-            hq.heappop_max(heap)[2]
-            for _ in range(safe_pop)
-        ]
+        for entry in ranked_chunks:
+            for pos, (_, chunk) in enumerate(entry.chunks, start=1):
+                score = entry.weight / (self._rrf_k + pos)
+                if chunk.chunk_id in chunks_score:
+                    chunks_score[chunk.chunk_id] += score
+                else:
+                    chunks_score[chunk.chunk_id] = score
+
+        top_ids = sorted(chunks_score, key=chunks_score.get, reverse=True)[:k]
+        return [chunks_map[cid] for cid in top_ids]
 
     @staticmethod
-    def _format_chunks_for_rrf(retrieved):
+    def _mapped_chunks(ranked_chunks):
         formated_chunks = dict()
-        for n, chunks in enumerate(retrieved):
-            per_indexer = dict()
-            for pos, (_, chunk) in enumerate(chunks):
-                per_indexer[chunk.chunk_id] = (chunk, pos + 1)
-            formated_chunks[f"indexer{n}"] = per_indexer
+        for entry in ranked_chunks:
+            for _, chunk in entry.chunks:
+                if chunk.chunk_id in formated_chunks:
+                    continue
+                formated_chunks[chunk.chunk_id] = chunk
 
         return formated_chunks

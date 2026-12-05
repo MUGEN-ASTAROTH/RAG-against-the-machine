@@ -18,6 +18,12 @@ class BM25Index(BaseIndex):
         self._idf = {}
         self._total_tokens_len = 0
         self._chunks = dict()
+        self._STOPWORDS: frozenset[str] = frozenset({
+            "a", "an", "and", "are", "as", "at", "be", "by", "can",
+            "do", "does", "for", "from", "how", "in", "is", "it",
+            "of", "on", "or", "that", "the", "this", "to", "what",
+            "when", "where", "which", "who", "why", "with",
+        })
 
     @property
     def chunks(self):
@@ -39,7 +45,7 @@ class BM25Index(BaseIndex):
                 sub = [sw for sw in w.split('_') if sw]
                 tokens.extend(sub)
 
-        return tokens
+        return [token for token in tokens if token not in self._STOPWORDS]
 
     def build(self, chunks):
         if not chunks:
@@ -49,7 +55,7 @@ class BM25Index(BaseIndex):
 
         chunks_len = 0
         for chunk_id, chunk in self._chunks.items():
-            chunk_tokens = self._tokenize(chunk.content)
+            chunk_tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
             chunk_len = len(chunk_tokens)
             chunks_len += chunk_len
             self._doc_lengths[chunk_id] = chunk_len
@@ -130,7 +136,7 @@ class BM25Index(BaseIndex):
 
         total_len = self._total_tokens_len
         for chunk_id, chunk in chunks.items():
-            tokens = self._tokenize(chunk.content)
+            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
             tokens_len = len(tokens)
             total_len += tokens_len
             self._doc_lengths[chunk_id] = tokens_len
@@ -161,7 +167,7 @@ class BM25Index(BaseIndex):
         for chunk_id, chunk in chunks.items():
             if chunk_id not in self._chunks:
                 continue
-            tokens = self._tokenize(chunk.content)
+            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
             self._total_tokens_len = max(0, self._total_tokens_len - len(tokens))
             self._doc_lengths.pop(chunk_id, None)
             tokens = set(tokens)

@@ -1,7 +1,15 @@
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 
 class BaseIndex(ABC):
+
+    @staticmethod
+    def _path_hint(file_path: str) -> str:
+        path = Path(file_path)
+        if path.parent.name and path.parent.name not in (".", "/"):
+            return f"{path.parent.name}/{path.name}\n"
+        return path.name
 
     @abstractmethod
     def chunks(self):
