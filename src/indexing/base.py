@@ -1,5 +1,12 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
+
+
+@dataclass(frozen=True)
+class RankedChunks:
+    chunks: list
+    weight: float
 
 
 class BaseIndex(ABC):
@@ -9,7 +16,7 @@ class BaseIndex(ABC):
         path = Path(file_path)
         if path.parent.name and path.parent.name not in (".", "/"):
             return f"{path.parent.name}/{path.name}\n"
-        return path.name
+        return f"{path.name}\n"
 
     @abstractmethod
     def chunks(self):

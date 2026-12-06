@@ -29,7 +29,7 @@ class BM25Index(BaseIndex):
     def chunks(self):
         return self._chunks
 
-    def _tokenize(self, text):
+    def _tokenize(self, text, skip_stopwords=True):
         if not text:
             return []
 
@@ -45,7 +45,7 @@ class BM25Index(BaseIndex):
                 sub = [sw for sw in w.split('_') if sw]
                 tokens.extend(sub)
 
-        return [token for token in tokens if token not in self._STOPWORDS]
+        return [token for token in tokens if token not in self._STOPWORDS] if skip_stopwords else tokens
 
     def build(self, chunks):
         if not chunks:
@@ -55,7 +55,10 @@ class BM25Index(BaseIndex):
 
         chunks_len = 0
         for chunk_id, chunk in self._chunks.items():
-            chunk_tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
+            skip_stopwords = True
+            if Path(chunk.file_path).suffix != '.py':
+                skip_stopwords = False
+            chunk_tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content, skip_stopwords)
             chunk_len = len(chunk_tokens)
             chunks_len += chunk_len
             self._doc_lengths[chunk_id] = chunk_len
@@ -136,7 +139,10 @@ class BM25Index(BaseIndex):
 
         total_len = self._total_tokens_len
         for chunk_id, chunk in chunks.items():
-            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
+            skip_stopwords = True
+            if Path(chunk.file_path).suffix != '.py':
+                skip_stopwords = False
+            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content, skip_stopwords)
             tokens_len = len(tokens)
             total_len += tokens_len
             self._doc_lengths[chunk_id] = tokens_len
@@ -167,7 +173,10 @@ class BM25Index(BaseIndex):
         for chunk_id, chunk in chunks.items():
             if chunk_id not in self._chunks:
                 continue
-            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content)
+            skip_stopwords = True
+            if Path(chunk.file_path).suffix != '.py':
+                skip_stopwords = False
+            tokens = self._tokenize(self._path_hint(Path(chunk.file_path)) + chunk.content, skip_stopwords)
             self._total_tokens_len = max(0, self._total_tokens_len - len(tokens))
             self._doc_lengths.pop(chunk_id, None)
             tokens = set(tokens)

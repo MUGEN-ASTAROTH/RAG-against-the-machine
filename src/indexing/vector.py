@@ -23,6 +23,7 @@ class VectorIndex(BaseIndex):
             return
 
         self._chunks = chunks
+        self._chunk_ids = []
         sentences = []
 
         for cid, chunk in self._chunks.items():

@@ -1,12 +1,5 @@
+from src.indexing.base import RankedChunks
 from src.retrieval.base import BaseRetriever
-
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class RankedChunks:
-    chunks: list
-    weight: float
 
 
 class HybridRetriever(BaseRetriever):

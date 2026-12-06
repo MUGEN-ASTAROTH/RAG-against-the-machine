@@ -7,6 +7,12 @@ from src.chunking.python_chunker import PythonCodeChunker
 
 
 @dataclass
+class ProcessedState:
+    file_hashes: dict = field(default_factory=dict)
+    max_chunk_size: int = 2000
+
+
+@dataclass
 class ChunkDiff:
     added_files: set = field(default_factory=set)
     changed_files: set = field(default_factory=set)
@@ -32,7 +38,7 @@ class ChunkManager:
             ".txt": dochunker,
             ".markdown": dochunker
         }
-        self._cur_processed = dict()
+        self._cur_processed = ProcessedState(max_chunk_size=self._max_chunk_size)
         self._processed_dir.mkdir(parents=True, exist_ok=True)
         self._raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -51,10 +57,14 @@ class ChunkManager:
         return chunkdiff
 
     def _discover_data_files(self):
-        self._cur_processed = dict()
-        for item in self._raw_dir.rglob("*"):
-            if item.is_file() and item.suffix.lower() in self._supported_files:
-                self._cur_processed.update({item: None})
+        self._cur_processed = ProcessedState(
+            file_hashes={
+                item: None
+                for item in self._raw_dir.rglob("*")
+                if item.is_file() and item.suffix.lower() in self._supported_files
+            },
+            max_chunk_size=self._max_chunk_size,
+        )
 
     def _chunk_files(self, chunkdiff):
         output_path = self._processed_dir / "chunks.pkl"
@@ -83,34 +93,48 @@ class ChunkManager:
     def _track_diff(self):
         pkl = self._processed_dir / "hashed_files.pkl"
         try:
-            self._prev_processed = pickle.loads(pkl.read_bytes())
-        except OSError:
-            self._prev_processed = dict()
+            loaded = pickle.loads(pkl.read_bytes())
+        except (OSError, pickle.PickleError, EOFError, ValueError):
+            loaded = None
 
-        if not self._prev_processed:
+        if isinstance(loaded, ProcessedState):
+            self._prev_processed = loaded
+        elif isinstance(loaded, dict):
+            self._prev_processed = ProcessedState(file_hashes=loaded, max_chunk_size=-1)
+        else:
+            self._prev_processed = ProcessedState(max_chunk_size=-1)
+
+        cur_files = self._cur_processed.file_hashes
+        prev_files = self._prev_processed.file_hashes
+
+        if not prev_files:
             return ChunkDiff(
-                added_files=set(self._cur_processed.keys())
+                added_files=set(cur_files.keys())
             )
 
-        removed_files = set()
+        new_files = cur_files.keys() - prev_files.keys()
+        removed_files = prev_files.keys() - cur_files.keys()
+
+        if self._prev_processed.max_chunk_size != self._cur_processed.max_chunk_size:
+            return ChunkDiff(
+                added_files=new_files,
+                changed_files=set(cur_files.keys() & prev_files.keys()),
+                removed_files=removed_files,
+            )
+
         changed_files = set()
+        for path, file_hash in prev_files.items():
+            if path in cur_files:
+                if not cur_files[path]:
+                    cur_files[path] = self._hash_file(path)
 
-        for path, file_hash in self._prev_processed.items():
-            if path in self._cur_processed:
-                if not self._cur_processed[path]:
-                    self._cur_processed[path] = self._hash_file(path)
-
-                if self._cur_processed[path] != file_hash:
+                if cur_files[path] != file_hash:
                     changed_files.add(path)
-            else:
-                removed_files.add(path)
-
-        new_files = self._cur_processed.keys() - self._prev_processed.keys()
 
         return ChunkDiff(
             added_files=new_files,
             changed_files=changed_files,
-            removed_files=removed_files
+            removed_files=removed_files,
         )
 
     def _hash_file(self, path):
@@ -118,9 +142,9 @@ class ChunkManager:
         return file_hash
 
     def save_processed_state(self):
-        for path, file_hash in self._cur_processed.items():
+        for path, file_hash in self._cur_processed.file_hashes.items():
             if not file_hash:
-                self._cur_processed[path] = self._hash_file(path)
+                self._cur_processed.file_hashes[path] = self._hash_file(path)
 
         pkl = self._processed_dir / "hashed_files.pkl"
 

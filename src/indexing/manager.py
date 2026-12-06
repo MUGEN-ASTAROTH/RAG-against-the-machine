@@ -1,17 +1,17 @@
 from src.chunking.manager import ChunkManager
+from src.indexing.base import BaseIndex, RankedChunks
 from src.indexing.bm25 import BM25Index
 from src.indexing.vector import VectorIndex
-from src.retrieval.hybrid import RankedChunks
 
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 
-@frozenset(True)
-class WeightedIndexer(dataclass):
-    indexer = object
-    weight = float
+@dataclass(frozen=True)
+class WeightedIndexer:
+    indexer: BaseIndex
+    weight: float
 
 
 class IndexManager:
@@ -28,8 +28,8 @@ class IndexManager:
             ]
         self._loaded = False
 
-    def add_indexer(self, indexer):
-        self._indexers.append(indexer)
+    def add_indexer(self, indexer: BaseIndex, weight: float = 1.0):
+        self._indexers.append(WeightedIndexer(indexer, weight))
 
     def index_corpus(self):
         if not self._indexers:
@@ -43,7 +43,8 @@ class IndexManager:
             ]
             for future in futures:
                 future.result()
-        self._chunker.save_processed_state()
+        if diff.any_changes or not (self._processed_dir / "hashed_files.pkl").is_file():
+            self._chunker.save_processed_state()
         self._loaded = True
 
     def _apply_diff(self, indexer, diff):
