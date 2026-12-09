@@ -28,6 +28,10 @@ class IndexManager:
             ]
         self._loaded = False
 
+    @property
+    def loaded(self):
+        return self._loaded
+
     def add_indexer(self, indexer: BaseIndex, weight: float = 1.0):
         self._indexers.append(WeightedIndexer(indexer, weight))
 

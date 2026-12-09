@@ -9,6 +9,7 @@ from src.generation.qwen_llm import QwenLLM
 from src.indexing.manager import IndexManager
 from src.retrieval.base import BaseRetriever
 from src.retrieval.hybrid import HybridRetriever
+from src.caching.cache import QueryCache
 import src.models.schemas as models
 
 
@@ -22,6 +23,7 @@ class RAGCLI:
         self._llm: Optional[BaseLLM] = None
         self._generator: Optional[AnswerGenerator] = None
         self._evaluator: Optional[RecallEvaluator] = None
+        self._cashe = QueryCache()
 
     def _get_index_manager(
         self,
@@ -83,16 +85,22 @@ class RAGCLI:
         if 0 >= k:
             k = 10
 
-        if self._retriever is None:
-            if self._index_manager is None:
-                self._index_manager = self._get_index_manager()
+        cached_chunks = self._cashe.get_query(query, k)
 
-            self._retriever = self._get_retriever()
+        if not cached_chunks:
+            if self._retriever is None:
+                if self._index_manager is None:
+                    self._index_manager = self._get_index_manager()
 
-        top_chunks = self._retriever.retrieve(query, k)
-        if not top_chunks:
-            print("No relevant sources found.")
-            return
+                self._retriever = self._get_retriever()
+
+            top_chunks = self._retriever.retrieve(query, k)
+            if not top_chunks:
+                print("No relevant sources found.")
+                return
+            self._cashe.set_query(query, k, top_chunks)
+        else:
+            top_chunks = cached_chunks
 
         for idx, chunk in enumerate(top_chunks, start=1):
             print(
@@ -124,26 +132,43 @@ class RAGCLI:
 
         target_dir: Path = Path(save_directory)
 
-        if self._retriever is None:
-            if self._index_manager is None:
-                self._index_manager = self._get_index_manager()
-
-            self._retriever = self._get_retriever()
-
-
-        search_results = list()
-
         dataset = models.RagDataset.model_validate_json(dataset_file.read_text(encoding='utf-8'))
-        for question in tqdm(dataset.rag_questions,  desc="Searching"):
-            sources = self._retriever.retrieve(question.question, k)
-            sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in sources]
-            search_results.append(
-                models.MinimalSearchResults(
-                    question_id=question.question_id,
-                    question=question.question,
-                    retrieved_sources=sources
+        search_results = list()
+        seen = set()
+
+        for question in tqdm(dataset.rag_questions,  desc="Searching cached querys"):
+            cached_sorces = self._cashe.get_query(question.question, k)
+            if cached_sorces:
+                sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in cached_sorces]
+                seen.add(question.question_id)
+                search_results.append(
+                    models.MinimalSearchResults(
+                        question_id=question.question_id,
+                        question=question.question,
+                        retrieved_sources=sources
+                    )
                 )
-            )
+
+        if len(seen) < len(dataset.rag_questions):
+            if self._retriever is None:
+                if self._index_manager is None:
+                    self._index_manager = self._get_index_manager()
+
+                self._retriever = self._get_retriever()
+
+            for question in tqdm(dataset.rag_questions,  desc="Searching in indexed data"):
+                if question.question_id in seen:
+                    continue
+                sources = self._retriever.retrieve(question.question, k)
+                self._cashe.set_query(question.question, k, sources)
+                sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in sources]
+                search_results.append(
+                    models.MinimalSearchResults(
+                        question_id=question.question_id,
+                        question=question.question,
+                        retrieved_sources=sources
+                    )
+                )
 
         target_dir.mkdir(parents=True, exist_ok=True)
         out_path = target_dir / dataset_file.name
@@ -161,31 +186,38 @@ class RAGCLI:
         if 0 >= k:
             k = 10
 
-        if self._generator is None:
-            if self._llm is None:
-                self._llm = QwenLLM()
+        cached_answer = self._cashe.get_answer(query, k)
 
-            if self._index_manager is None:
-                self._index_manager = self._get_index_manager()
+        if not cached_answer:
+            if self._generator is None:
+                if self._llm is None:
+                    self._llm = QwenLLM()
 
-            if self._retriever is None:
-                self._retriever = self._get_retriever()
+                if self._index_manager is None:
+                    self._index_manager = self._get_index_manager()
 
-            self._generator = self._get_generator()
+                if self._retriever is None:
+                    self._retriever = self._get_retriever()
 
-        result = self._generator.generate_answer(
-            query,
-            k
-        )
-        print("Answer:")
-        print(result.answer)
-        if result.retrieved_sources:
-            print("\nSources:")
-            for idx, src in enumerate(result.retrieved_sources, start=1):
-                print(
-                    f"  [{idx}] {src.file_path} "
-                    f"({src.first_character_index}:{src.last_character_index})"
-                )
+                self._generator = self._get_generator()
+
+            result = self._generator.generate_answer(
+                query,
+                k
+            )
+            self._cashe.set_answer(query, k, result.answer)
+            print("Answer:")
+            print(result.answer)
+            if result.retrieved_sources:
+                print("\nSources:")
+                for idx, src in enumerate(result.retrieved_sources, start=1):
+                    print(
+                        f"  [{idx}] {src.file_path} "
+                        f"({src.first_character_index}:{src.last_character_index})"
+                    )
+        else:
+            print("Answer:")
+            print(cached_answer)
 
     def answer_dataset(
         self,
@@ -206,20 +238,54 @@ class RAGCLI:
 
         target_dir = Path(save_directory)
 
-        if self._generator is None:
-            if self._llm is None:
-                self._llm = QwenLLM()
-
-            self._generator = self._get_generator(False)
-
-        result = self._generator.generate_dataset_answers(
-            results_file,
-            target_dir
+        search_result = models.StudentSearchResults.model_validate_json(
+            student_search_results_path.read_text(encoding='utf-8')
         )
-        out_path = target_dir / results_file.name
-        print(f"Processed {len(result.search_results)} questions.")
-        print(f"Saved student_search_results_and_answer to {out_path}")
 
+        answered = []
+        seen = set()
+
+        for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
+            answer = self._cashe.get_answer(
+                minimal_search.question,
+                search_result.k
+                )
+            if answer:
+                seen.add(minimal_search.question_id)
+                answered.append(
+                    models.MinimalAnswer(
+                        question_id=minimal_search.question_id,
+                        question=minimal_search.question,
+                        retrieved_sources=minimal_search.retrieved_sources,
+                        answer=answer
+                    )
+                )
+
+        if len(seen) < len(search_result.search_results):
+            if self._generator is None:
+                if self._llm is None:
+                    self._llm = QwenLLM()
+
+                self._generator = self._get_generator(False)
+
+            for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
+                if minimal_search.question_id in seen:
+                    continue
+                answer = self._generator.generate_answer(minimal_search, search_result.k)
+                self._cashe.set_answer(minimal_search.question, search_result.k, answer.answer)
+                answered.append(answer)
+
+        result = models.StudentSearchResultsAndAnswer(
+                    search_results=answered,
+                    k=search_result.k,
+                )
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        output_path = target_dir / student_search_results_path.name
+        output_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+
+        print(f"Processed {len(result.search_results)} questions.")
+        print(f"Saved student_search_results_and_answer to {output_path}")
 
     def evaluate(
         self,

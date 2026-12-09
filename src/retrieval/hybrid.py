@@ -7,7 +7,7 @@ class HybridRetriever(BaseRetriever):
         self._indexmanager = indexmanager
         self._rrf_k = rrf_k
         self._weight = weight
-        self._indexmanager.index_corpus()
+        # self._indexmanager.index_corpus()
 
     def retrieve(self, query, k):
         ranked_chunks: RankedChunks = self._indexmanager.search(query, max(k * 10, 50))

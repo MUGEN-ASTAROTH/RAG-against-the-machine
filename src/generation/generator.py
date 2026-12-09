@@ -37,26 +37,6 @@ class AnswerGenerator:
             answer=answer
         )
 
-    def generate_dataset_answers(self, search_results_path: Path, save_dir: Path):
-
-        search_result = models.StudentSearchResults.model_validate_json(
-        search_results_path.read_text(encoding='utf-8')
-        )
-        answered = []
-
-        for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
-            answered.append(self.generate_answer(minimal_search, search_result.k))
-
-        result = models.StudentSearchResultsAndAnswer(
-            search_results=answered,
-            k=search_result.k,
-        )
-
-        save_dir.mkdir(parents=True, exist_ok=True)
-        output_path = save_dir / search_results_path.name
-        output_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
-        return result
-
     def _build_chunks(self, minimal_sources):
         chunks = []
         for cid, minimal_source in enumerate(minimal_sources):
