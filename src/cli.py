@@ -1,16 +1,22 @@
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from tqdm import tqdm
 
-from src.evaluation.evaluator import RecallEvaluator
-from src.generation.basellm import BaseLLM
-from src.generation.generator import AnswerGenerator
-from src.generation.qwen_llm import QwenLLM
-from src.indexing.manager import IndexManager
-from src.retrieval.base import BaseRetriever
-from src.retrieval.hybrid import HybridRetriever
-from src.caching.cache import QueryCache
+from src.caching.cache import QueryCache, QueryCacheState
+from src.utils.exceptions import (
+    EvaluationError,
+    GenerationError,
+    IndexingError,
+    RetrievalError,
+)
 import src.models.schemas as models
+
+if TYPE_CHECKING:
+    from src.evaluation.evaluator import RecallEvaluator
+    from src.generation.basellm import BaseLLM
+    from src.generation.generator import AnswerGenerator
+    from src.indexing.manager import IndexManager
+    from src.retrieval.base import BaseRetriever
 
 
 class RAGCLI:
@@ -18,37 +24,65 @@ class RAGCLI:
 
     def __init__(self) -> None:
         """Initialize lazy service placeholders without loading heavy models."""
-        self._index_manager: Optional[IndexManager] = None
-        self._retriever: Optional[BaseRetriever] = None
-        self._llm: Optional[BaseLLM] = None
-        self._generator: Optional[AnswerGenerator] = None
-        self._evaluator: Optional[RecallEvaluator] = None
-        self._cashe = QueryCache()
+        self._index_manager: Optional["IndexManager"] = None
+        self._retriever: Optional["BaseRetriever"] = None
+        self._llm: Optional["BaseLLM"] = None
+        self._generator: Optional["AnswerGenerator"] = None
+        self._evaluator: Optional["RecallEvaluator"] = None
+        self._cashe: Optional[QueryCache] = None
+
+    def _get_cache(self, require_index: bool = False) -> QueryCache:
+        """Lazily initialize QueryCache, indexing first if corpus state is missing."""
+        if self._cashe is None:
+            self._cashe = QueryCache()
+
+        if require_index and self._cashe.state is QueryCacheState.OUTOFDATE:
+            if self._index_manager is None:
+                self._index_manager = self._get_index_manager()
+            self._index_manager.index_corpus()
+            self._cashe = QueryCache()
+
+        return self._cashe
 
     def _get_index_manager(
         self,
         raw_dir: Path = Path("data/raw"),
         max_chunk_size: int = 2000,
-    ) -> IndexManager:
+    ) -> "IndexManager":
         """Lazily create and return the IndexManager instance."""
+        from src.indexing.manager import IndexManager
+
         return IndexManager(
             raw_dir,
             max_chunk_size
         )
 
-    def _get_retriever(self) -> BaseRetriever:
+    def _get_retriever(self) -> "BaseRetriever":
         """Lazily create and return the HybridRetriever instance."""
+        from src.retrieval.hybrid import HybridRetriever
+
+        if self._index_manager is None:
+            self._index_manager = self._get_index_manager()
+
         return HybridRetriever(self._index_manager)
 
-    def _get_generator(self, with_retriever: bool = True) -> AnswerGenerator:
+    def _get_generator(self, with_retriever: bool = True) -> "AnswerGenerator":
         """Lazily create and return the AnswerGenerator instance."""
+        from src.generation.generator import AnswerGenerator
+
+        if self._llm is None:
+            from src.generation.qwen_llm import QwenLLM
+            self._llm = QwenLLM()
+
         return AnswerGenerator(
             self._llm,
             self._retriever if with_retriever else None
         )
 
-    def _get_evaluator(self) -> RecallEvaluator:
+    def _get_evaluator(self) -> "RecallEvaluator":
         """Lazily create and return the RecallEvaluator instance."""
+        from src.evaluation.evaluator import RecallEvaluator
+
         return RecallEvaluator()
 
     def index(
@@ -67,6 +101,8 @@ class RAGCLI:
             raw_dir = "data/raw"
 
         raw_dir_path = Path(raw_dir)
+        if raw_dir_path.exists() and not raw_dir_path.is_dir():
+            raise IndexingError(f"Raw directory path is not a directory: {raw_dir}")
 
         if self._index_manager is None:
             self._index_manager = self._get_index_manager(
@@ -75,19 +111,22 @@ class RAGCLI:
             )
 
         self._index_manager.index_corpus()
+        if self._cashe is not None:
+            self._cashe = QueryCache()
         print("Ingestion complete! Indices saved under data/processed/")
 
     def search(self, query: str, k: int = 10) -> None:
         """Retrieve and display the top-k sources for a single query."""
-        if not query:
-            raise
+        if not query or not str(query).strip():
+            raise RetrievalError("Search query must not be empty.")
 
         if 0 >= k:
             k = 10
 
-        cached_chunks = self._cashe.get_query(query, k)
+        cache = self._get_cache(require_index=True)
+        cached_chunks = cache.get_query(query, k)
 
-        if not cached_chunks:
+        if cached_chunks is None:
             if self._retriever is None:
                 if self._index_manager is None:
                     self._index_manager = self._get_index_manager()
@@ -98,7 +137,7 @@ class RAGCLI:
             if not top_chunks:
                 print("No relevant sources found.")
                 return
-            self._cashe.set_query(query, k, top_chunks)
+            cache.set_query(query, k, top_chunks)
         else:
             top_chunks = cached_chunks
 
@@ -118,7 +157,7 @@ class RAGCLI:
     ) -> None:
         """Search all questions in a dataset and save StudentSearchResults JSON."""
         if not dataset_path:
-            raise
+            raise RetrievalError("Dataset path must not be empty.")
 
         if not save_directory:
             save_directory = "data/output/search_results"
@@ -128,47 +167,44 @@ class RAGCLI:
 
         dataset_file: Path = Path(dataset_path)
         if not dataset_file.is_file():
-            raise
+            raise RetrievalError(f"Dataset file not found: {dataset_path}")
 
         target_dir: Path = Path(save_directory)
 
-        dataset = models.RagDataset.model_validate_json(dataset_file.read_text(encoding='utf-8'))
+        try:
+            dataset = models.RagDataset.model_validate_json(
+                dataset_file.read_text(encoding='utf-8')
+            )
+        except (OSError, ValueError) as exc:
+            raise RetrievalError(f"Failed to load dataset {dataset_path}: {exc}") from exc
+        cache = self._get_cache(require_index=True)
         search_results = list()
-        seen = set()
 
-        for question in tqdm(dataset.rag_questions,  desc="Searching cached querys"):
-            cached_sorces = self._cashe.get_query(question.question, k)
-            if cached_sorces:
-                sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in cached_sorces]
-                seen.add(question.question_id)
-                search_results.append(
-                    models.MinimalSearchResults(
-                        question_id=question.question_id,
-                        question=question.question,
-                        retrieved_sources=sources
-                    )
+        for question in tqdm(dataset.rag_questions, desc="Searching"):
+            cached_sources = cache.get_query(question.question, k)
+            if cached_sources is not None:
+                chunks = cached_sources
+            else:
+                if self._retriever is None:
+                    if self._index_manager is None:
+                        self._index_manager = self._get_index_manager()
+
+                    self._retriever = self._get_retriever()
+
+                chunks = self._retriever.retrieve(question.question, k)
+                cache.set_query(question.question, k, chunks)
+
+            sources = [
+                models.MinimalSource.model_validate(chunk, from_attributes=True)
+                for chunk in chunks
+            ]
+            search_results.append(
+                models.MinimalSearchResults(
+                    question_id=question.question_id,
+                    question=question.question,
+                    retrieved_sources=sources,
                 )
-
-        if len(seen) < len(dataset.rag_questions):
-            if self._retriever is None:
-                if self._index_manager is None:
-                    self._index_manager = self._get_index_manager()
-
-                self._retriever = self._get_retriever()
-
-            for question in tqdm(dataset.rag_questions,  desc="Searching in indexed data"):
-                if question.question_id in seen:
-                    continue
-                sources = self._retriever.retrieve(question.question, k)
-                self._cashe.set_query(question.question, k, sources)
-                sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in sources]
-                search_results.append(
-                    models.MinimalSearchResults(
-                        question_id=question.question_id,
-                        question=question.question,
-                        retrieved_sources=sources
-                    )
-                )
+            )
 
         target_dir.mkdir(parents=True, exist_ok=True)
         out_path = target_dir / dataset_file.name
@@ -180,17 +216,19 @@ class RAGCLI:
 
     def answer(self, query: str, k: int = 5) -> None:
         """Retrieve context and generate an answer for a single query."""
-        if not query:
-            raise
+        if not query or not str(query).strip():
+            raise GenerationError("Question must not be empty.")
 
         if 0 >= k:
             k = 10
 
-        cached_answer = self._cashe.get_answer(query, k)
+        cache = self._get_cache(require_index=True)
+        cached_answer = cache.get_answer(query, k)
 
-        if not cached_answer:
+        if cached_answer is None:
             if self._generator is None:
                 if self._llm is None:
+                    from src.generation.qwen_llm import QwenLLM
                     self._llm = QwenLLM()
 
                 if self._index_manager is None:
@@ -205,7 +243,7 @@ class RAGCLI:
                 query,
                 k
             )
-            self._cashe.set_answer(query, k, result.answer)
+            cache.set_answer(query, k, result.answer)
             print("Answer:")
             print(result.answer)
             if result.retrieved_sources:
@@ -227,53 +265,55 @@ class RAGCLI:
         """Generate grounded answers for an existing StudentSearchResults JSON."""
 
         if not student_search_results_path:
-            raise
+            raise GenerationError("Student search results path must not be empty.")
 
         if not save_directory:
             save_directory = "data/output/search_results_and_answer"
 
         results_file = Path(student_search_results_path)
         if not results_file.is_file():
-            raise
+            raise GenerationError(f"Search results file not found: {student_search_results_path}")
 
         target_dir = Path(save_directory)
 
-        search_result = models.StudentSearchResults.model_validate_json(
-            student_search_results_path.read_text(encoding='utf-8')
-        )
+        try:
+            search_result = models.StudentSearchResults.model_validate_json(
+                results_file.read_text(encoding='utf-8')
+            )
+        except (OSError, ValueError) as exc:
+            raise GenerationError(
+                f"Failed to load search results {student_search_results_path}: {exc}"
+            ) from exc
 
+        cache = self._get_cache(require_index=False)
         answered = []
-        seen = set()
 
         for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
-            answer = self._cashe.get_answer(
+            cached_answer = cache.get_answer(
                 minimal_search.question,
-                search_result.k
-                )
-            if answer:
-                seen.add(minimal_search.question_id)
+                search_result.k,
+            )
+            if cached_answer is not None:
                 answered.append(
                     models.MinimalAnswer(
                         question_id=minimal_search.question_id,
                         question=minimal_search.question,
                         retrieved_sources=minimal_search.retrieved_sources,
-                        answer=answer
+                        answer=cached_answer,
                     )
                 )
+                continue
 
-        if len(seen) < len(search_result.search_results):
             if self._generator is None:
                 if self._llm is None:
+                    from src.generation.qwen_llm import QwenLLM
                     self._llm = QwenLLM()
 
                 self._generator = self._get_generator(False)
 
-            for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
-                if minimal_search.question_id in seen:
-                    continue
-                answer = self._generator.generate_answer(minimal_search, search_result.k)
-                self._cashe.set_answer(minimal_search.question, search_result.k, answer.answer)
-                answered.append(answer)
+            answer = self._generator.generate_answer(minimal_search, search_result.k)
+            cache.set_answer(minimal_search.question, search_result.k, answer.answer)
+            answered.append(answer)
 
         result = models.StudentSearchResultsAndAnswer(
                     search_results=answered,
@@ -281,7 +321,7 @@ class RAGCLI:
                 )
 
         target_dir.mkdir(parents=True, exist_ok=True)
-        output_path = target_dir / student_search_results_path.name
+        output_path = target_dir / results_file.name
         output_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
 
         print(f"Processed {len(result.search_results)} questions.")
@@ -295,26 +335,29 @@ class RAGCLI:
         """Compute and display Recall@k against a ground-truth dataset."""
 
         if not student_search_results_path:
-            raise
+            raise EvaluationError("Student search results path must not be empty.")
 
         if not dataset_path:
-            raise
+            raise EvaluationError("Dataset path must not be empty.")
 
         results_file = Path(student_search_results_path)
         if not results_file.is_file():
-            raise
+            raise EvaluationError(f"Search results file not found: {student_search_results_path}")
 
         dataset_file = Path(dataset_path)
         if not dataset_file.is_file():
-            raise
+            raise EvaluationError(f"Dataset file not found: {dataset_path}")
 
         if self._evaluator is None:
             self._evaluator = self._get_evaluator()
 
-        recall = self._evaluator.evaluate_dataset(
-            results_file,
-            dataset_file
-        )
+        try:
+            recall = self._evaluator.evaluate_dataset(
+                results_file,
+                dataset_file
+            )
+        except (OSError, ValueError) as exc:
+            raise EvaluationError(f"Failed to evaluate dataset: {exc}") from exc
         is_valid = bool(recall)
 
         print("Student data is valid:", is_valid)

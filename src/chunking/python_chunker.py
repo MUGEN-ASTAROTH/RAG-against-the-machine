@@ -4,6 +4,7 @@ import ast
 
 from src.chunking.base import BaseChunker
 from src.models.schemas import Chunk
+from src.utils.exceptions import ChunkingError
 
 
 class PythonCodeChunker(BaseChunker):
@@ -11,17 +12,27 @@ class PythonCodeChunker(BaseChunker):
         super().__init__(max_chunk_size)
 
     def _parse_ast(self) -> List[ast.stmt]:
-        return ast.parse(self._cur_code).body
+        return list(ast.parse(self._cur_code).body)
 
-    def _init_chunker(self, file_path):
-        self._cur_code = file_path.read_text(encoding="utf-8")
+    def _init_chunker(self, file_path: Path) -> None:
+        try:
+            self._cur_code = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ChunkingError(f"Failed to read Python file {file_path}: {exc}") from exc
         self._cur_file = str(file_path)
         self._line_starts = self._compute_starts()
 
     def _split_by_functions_classes(self, node: ast.AST) -> List[Chunk]:
         chunks = []
         if isinstance(node, ast.ClassDef):
-            func = next(((n, i) for i, n in enumerate(node.body) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))), None)
+            func = next(
+                (
+                    (n, i)
+                    for i, n in enumerate(node.body)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                ),
+                None,
+            )
             start, _ = self._get_offsets(node)
             if func is not None:
                 end, _ = self._get_offsets(func[0])
@@ -108,13 +119,20 @@ class PythonCodeChunker(BaseChunker):
 
         return chunks
 
-    def _try_merge(self, nodes, chunks):
+    def _try_merge(self, nodes: List[ast.stmt], chunks: List[Chunk]) -> int:
         if not nodes or isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             return 0
 
         start, _ = self._get_offsets(nodes[0])
 
-        stop_index, stop_node = next(((i, n) for i, n in enumerate(nodes) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))), (None, None))
+        stop_index, stop_node = next(
+            (
+                (i, n)
+                for i, n in enumerate(nodes)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            ),
+            (None, None),
+        )
 
         if stop_node:
             end, _ = self._get_offsets(stop_node)

@@ -1,24 +1,42 @@
-from sentence_transformers import SentenceTransformer
+import threading
 import numpy as np
 from pathlib import Path
 import pickle
+from typing import Any
 
 from src.indexing.base import BaseIndex
+from src.models.schemas import Chunk
+from src.utils.exceptions import IndexingError
 
 
 class VectorIndex(BaseIndex):
-    def __init__(self):
-        self._model = SentenceTransformer('BAAI/bge-small-en-v1.5')
-        self._embeddings = None
-        self._chunks = dict()
-        self._chunk_ids = []
+    def __init__(self) -> None:
+        self._model_name = 'BAAI/bge-small-en-v1.5'
+        self._model: Any = None
+        self._model_lock = threading.Lock()
+        self._embeddings: Any = None
+        self._chunks: dict[int, Chunk] = dict()
+        self._chunk_ids: list[int] = []
         self._QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
+    def _get_model(self) -> Any:
+        if self._model is None:
+            with self._model_lock:
+                if self._model is None:
+                    try:
+                        from sentence_transformers import SentenceTransformer
+                        self._model = SentenceTransformer(self._model_name)
+                    except Exception as exc:
+                        raise IndexingError(
+                            f"Failed to load embedding model {self._model_name}: {exc}"
+                        ) from exc
+        return self._model
+
     @property
-    def chunks(self):
+    def chunks(self) -> dict[int, Chunk]:
         return self._chunks
 
-    def build(self, chunks):
+    def build(self, chunks: dict[int, Chunk]) -> None:
         if not chunks:
             return
 
@@ -30,20 +48,31 @@ class VectorIndex(BaseIndex):
             self._chunk_ids.append(cid)
             sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
 
-        self._embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
+        self._embeddings = self._get_model().encode(
+            sentences,
+            batch_size=128,
+            show_progress_bar=True,
+            normalize_embeddings=True,
+        )
 
-    def search(self, query, top_k):
-        if not query or self._embeddings is None:
+    def search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
+        if not query or top_k <= 0 or self._embeddings is None or not self._chunk_ids:
             return []
 
-        query_embedding = self._model.encode(self._QUERY_PREFIX + query, normalize_embeddings=True)
+        query_embedding = self._get_model().encode(
+            self._QUERY_PREFIX + query,
+            normalize_embeddings=True,
+        )
         scores = self._embeddings @ query_embedding
 
         top_indices = np.argsort(-scores)[:top_k]
 
-        return [(scores[top], self._chunks[self._chunk_ids[top]]) for top in top_indices]
+        return [
+            (float(scores[top]), self._chunks[self._chunk_ids[top]])
+            for top in top_indices
+        ]
 
-    def add_documents(self, chunks):
+    def add_documents(self, chunks: dict[int, Chunk]) -> None:
         if not chunks:
             return
 
@@ -56,39 +85,48 @@ class VectorIndex(BaseIndex):
             sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
             index += 1
 
-        new_embeddings = self._model.encode(sentences, batch_size=128, show_progress_bar=True, normalize_embeddings=True)
+        new_embeddings = self._get_model().encode(
+            sentences,
+            batch_size=128,
+            show_progress_bar=True,
+            normalize_embeddings=True,
+        )
         if self._embeddings is None or len(self._embeddings) == 0:
             self._embeddings = new_embeddings
         else:
             self._embeddings = np.vstack([self._embeddings, new_embeddings])
 
-    def remove_documents(self, chunks):
+    def remove_documents(self, chunks: dict[int, Chunk]) -> None:
         if not chunks:
             return
 
         keep_idx = [i for i, cid in enumerate(self._chunk_ids) if cid not in chunks]
-        self._embeddings = self._embeddings[keep_idx] if keep_idx else None
+        if self._embeddings is not None:
+            self._embeddings = self._embeddings[keep_idx] if keep_idx else None
         self._chunk_ids = [self._chunk_ids[i] for i in keep_idx]
         for cid in chunks:
             self._chunks.pop(cid, None)
 
-    def load(self):
+    def load(self) -> bool:
         path = Path('data/processed/vector_index.pkl')
         try:
             with path.open("rb") as file_obj:
                 vector_states = pickle.load(file_obj)
-        except OSError:
+        except (OSError, pickle.PickleError, EOFError, ValueError):
             vector_states = dict()
 
         if not vector_states:
             return False
 
-        self._chunk_ids = vector_states["chunk_ids"]
-        self._chunks = vector_states["chunks"]
-        self._embeddings = vector_states["embeddings"]
+        try:
+            self._chunk_ids = vector_states["chunk_ids"]
+            self._chunks = vector_states["chunks"]
+            self._embeddings = vector_states["embeddings"]
+        except (KeyError, TypeError):
+            return False
         return True
 
-    def save(self):
+    def save(self) -> None:
         path = Path('data/processed/vector_index.pkl')
 
         vector_states = {
@@ -97,5 +135,8 @@ class VectorIndex(BaseIndex):
             "chunk_ids": self._chunk_ids
         }
 
-        with path.open('wb') as out_file:
-            pickle.dump(vector_states, out_file)
+        try:
+            with path.open('wb') as out_file:
+                pickle.dump(vector_states, out_file)
+        except (OSError, pickle.PickleError) as exc:
+            raise IndexingError(f"Failed to save vector index to {path}: {exc}") from exc

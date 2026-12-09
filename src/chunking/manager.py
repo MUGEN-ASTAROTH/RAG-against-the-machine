@@ -1,62 +1,68 @@
 import pickle
 from dataclasses import dataclass, field
 import hashlib
+from pathlib import Path
+from typing import Optional
 
+from src.chunking.base import BaseChunker
 from src.chunking.document_chunker import DocumentChunker
 from src.chunking.python_chunker import PythonCodeChunker
+from src.models.schemas import Chunk
+from src.utils.exceptions import ChunkingError
 
 
 @dataclass
 class ProcessedState:
-    file_hashes: dict = field(default_factory=dict)
+    file_hashes: dict[Path, Optional[str]] = field(default_factory=dict)
     max_chunk_size: int = 2000
 
 
 @dataclass
 class ChunkDiff:
-    added_files: set = field(default_factory=set)
-    changed_files: set = field(default_factory=set)
-    removed_files: set = field(default_factory=set)
+    added_files: set[Path] = field(default_factory=set)
+    changed_files: set[Path] = field(default_factory=set)
+    removed_files: set[Path] = field(default_factory=set)
 
     @property
-    def any_changes(self):
-        return self.added_files or self.changed_files or self.removed_files
+    def any_changes(self) -> bool:
+        return bool(self.added_files or self.changed_files or self.removed_files)
 
 
 class ChunkManager:
 
-    def __init__(self, raw_dir, processed_dir, max_chunk_size=2000):
-        self._chunks = dict()
+    def __init__(self, raw_dir: Path, processed_dir: Path, max_chunk_size: int = 2000) -> None:
+        self._chunks: dict[Path, list[Chunk]] = dict()
         self._raw_dir = raw_dir
         self._processed_dir = processed_dir
         self._max_chunk_size = max_chunk_size
         pychunker = PythonCodeChunker(self._max_chunk_size)
         dochunker = DocumentChunker(self._max_chunk_size)
-        self._supported_files = {
+        self._supported_files: dict[str, BaseChunker] = {
             ".py": pychunker,
             ".md": dochunker,
             ".txt": dochunker,
             ".markdown": dochunker
         }
         self._cur_processed = ProcessedState(max_chunk_size=self._max_chunk_size)
+        self._prev_processed = ProcessedState(max_chunk_size=self._max_chunk_size)
         self._processed_dir.mkdir(parents=True, exist_ok=True)
         self._raw_dir.mkdir(parents=True, exist_ok=True)
 
     @property
-    def all_chunks(self):
-        formated_chunks = dict()
+    def all_chunks(self) -> dict[int, Chunk]:
+        formated_chunks: dict[int, Chunk] = dict()
         for chunks in self._chunks.values():
             for chunk in chunks:
                 formated_chunks[chunk.chunk_id] = chunk
         return formated_chunks
 
-    def run(self):
+    def run(self) -> ChunkDiff:
         self._discover_data_files()
         chunkdiff = self._track_diff()
         self._chunk_files(chunkdiff)
         return chunkdiff
 
-    def _discover_data_files(self):
+    def _discover_data_files(self) -> None:
         self._cur_processed = ProcessedState(
             file_hashes={
                 item: None
@@ -66,13 +72,13 @@ class ChunkManager:
             max_chunk_size=self._max_chunk_size,
         )
 
-    def _chunk_files(self, chunkdiff):
+    def _chunk_files(self, chunkdiff: ChunkDiff) -> None:
         output_path = self._processed_dir / "chunks.pkl"
         need_chunking = chunkdiff.added_files | chunkdiff.changed_files
         if output_path.exists():
             try:
                 self._chunks = pickle.loads(output_path.read_bytes())
-            except Exception:
+            except (OSError, pickle.PickleError, EOFError, ValueError):
                 self._chunks = dict()
         else:
             self._chunks = dict()
@@ -87,10 +93,13 @@ class ChunkManager:
                 chunks = chunker.chunk(path)
                 self._chunks[path] = chunks
 
-            with output_path.open('wb') as out_file:
-                pickle.dump(self._chunks, out_file)
+            try:
+                with output_path.open('wb') as out_file:
+                    pickle.dump(self._chunks, out_file)
+            except (OSError, pickle.PickleError) as exc:
+                raise ChunkingError(f"Failed to save chunks to {output_path}: {exc}") from exc
 
-    def _track_diff(self):
+    def _track_diff(self) -> ChunkDiff:
         pkl = self._processed_dir / "hashed_files.pkl"
         try:
             loaded = pickle.loads(pkl.read_bytes())
@@ -137,16 +146,22 @@ class ChunkManager:
             removed_files=removed_files,
         )
 
-    def _hash_file(self, path):
-        file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    def _hash_file(self, path: Path) -> str:
+        try:
+            file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise ChunkingError(f"Failed to hash file {path}: {exc}") from exc
         return file_hash
 
-    def save_processed_state(self):
+    def save_processed_state(self) -> None:
         for path, file_hash in self._cur_processed.file_hashes.items():
             if not file_hash:
                 self._cur_processed.file_hashes[path] = self._hash_file(path)
 
         pkl = self._processed_dir / "hashed_files.pkl"
 
-        with pkl.open("wb") as f:
-            pickle.dump(self._cur_processed, f)
+        try:
+            with pkl.open("wb") as f:
+                pickle.dump(self._cur_processed, f)
+        except (OSError, pickle.PickleError) as exc:
+            raise ChunkingError(f"Failed to save processed state {pkl}: {exc}") from exc

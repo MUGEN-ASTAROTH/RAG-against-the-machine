@@ -1,48 +1,56 @@
 from src.generation.basellm import BaseLLM
+from src.utils.exceptions import GenerationError
 
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import torch
 
+
 class QwenLLM(BaseLLM):
-    def __init__(self):
+    def __init__(self) -> None:
         model_name = "Qwen/Qwen3-0.6B"
-        tokenizer = AutoTokenizer.from_pretrained(model_name)
-        llm = AutoModelForCausalLM.from_pretrained(
-            model_name,
-            torch_dtype="auto",
-            device_map="auto"
-        )
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(model_name)
+            llm = AutoModelForCausalLM.from_pretrained(
+                model_name,
+                torch_dtype="auto",
+                device_map="auto"
+            )
+        except Exception as exc:
+            raise GenerationError(f"Failed to load LLM {model_name}: {exc}") from exc
         super().__init__(llm, tokenizer)
 
-    def answer(self, messages, enable_thinking=False):
-        text = self._tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True,
-            enable_thinking=enable_thinking
-        )
-
-        model_inputs = self._tokenizer.encode(
-            text,
-            return_tensors="pt",
-            add_special_tokens=False
-        ).to(self._model.device)
-
-        with torch.no_grad():
-            generated_tokens = self._model.generate(
-                inputs=model_inputs,
-                max_new_tokens=512,
-                do_sample=False,
+    def answer(self, messages: list[dict[str, str]], enable_thinking: bool = False) -> str:
+        try:
+            text = self._tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=enable_thinking
             )
 
-        answer_tokens = generated_tokens[0][len(model_inputs[0]):].tolist()
+            model_inputs = self._tokenizer.encode(
+                text,
+                return_tensors="pt",
+                add_special_tokens=False
+            ).to(self._model.device)
 
-        answer = self._tokenizer.decode(
-            answer_tokens,
-            skip_special_tokens=True
-        )
+            with torch.no_grad():
+                generated_tokens = self._model.generate(
+                    inputs=model_inputs,
+                    max_new_tokens=512,
+                    do_sample=False,
+                )
+
+            answer_tokens = generated_tokens[0][len(model_inputs[0]):].tolist()
+
+            answer = str(self._tokenizer.decode(
+                answer_tokens,
+                skip_special_tokens=True
+            ))
+        except Exception as exc:
+            raise GenerationError(f"LLM generation failed: {exc}") from exc
 
         return answer.strip()
 
-    def tokenize(self, text):
-        return self._tokenizer.encode(text)
+    def tokenize(self, text: str) -> list[int]:
+        return [int(tok) for tok in self._tokenizer.encode(text)]

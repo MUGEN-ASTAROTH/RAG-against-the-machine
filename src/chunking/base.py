@@ -18,7 +18,7 @@ class BaseChunker(ABC):
         self._max_chunk_size = max_chunk_size
 
     @classmethod
-    def get_id(cls):
+    def get_id(cls) -> int:
         cur_id = cls._counter
         cls._counter += 1
         return cur_id

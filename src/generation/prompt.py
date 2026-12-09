@@ -1,12 +1,21 @@
+from typing import Any, Callable, Sequence
+
+from src.models.schemas import Chunk
+
+
 class ContextAugmenter:
-    def __init__(self, max_tokens=4000):
+    def __init__(self, max_tokens: int = 4000) -> None:
         self._max_tokens = max_tokens
 
-    def format_context(self, sources, tokenizer):
+    def format_context(
+        self,
+        sources: Sequence[Chunk],
+        tokenizer: Callable[[str], list[int]],
+    ) -> str:
         if not sources:
             return ""
 
-        formated_context = dict()
+        formated_context: dict[str, list[list[Any]]] = dict()
         tokens_counter = 0
         for chunk in sources:
             chunk_tokens = len(tokenizer(chunk.content))
@@ -17,7 +26,10 @@ class ContextAugmenter:
                 prev_start, prev_end = formated_context[chunk.file_path][-1][1]
                 if prev_start < cur_start <= prev_end or cur_start == prev_end + 1:
                     overlapping_start = cur_start - prev_start
-                    new_content = formated_context[chunk.file_path][-1][0][:overlapping_start] + chunk.content
+                    new_content = (
+                        formated_context[chunk.file_path][-1][0][:overlapping_start]
+                        + chunk.content
+                    )
                     formated_context[chunk.file_path][-1] = [new_content, (prev_start, cur_end)]
                 else:
                     formated_context[chunk.file_path].append([chunk.content, (cur_start, cur_end)])
@@ -30,7 +42,10 @@ class ContextAugmenter:
         idx = 1
         for chunk_file, data in formated_context.items():
             for content, offsets in data:
-                header = f"[{idx}] {chunk_file} (start offset: {offsets[0]}, end offset: {offsets[1]})\n"
+                header = (
+                    f"[{idx}] {chunk_file} "
+                    f"(start offset: {offsets[0]}, end offset: {offsets[1]})\n"
+                )
                 body = f"{content}{'\n' if not content.endswith('\n') else ''}"
                 context += header + body
                 idx += 1

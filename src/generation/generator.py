@@ -1,34 +1,54 @@
-from src.generation.prompt import ContextAugmenter
-import src.models.schemas as models
-
 from pathlib import Path
-import json
-from tqdm import tqdm
+from typing import Optional
+
+from src.generation.basellm import BaseLLM
+from src.generation.prompt import ContextAugmenter
+from src.retrieval.base import BaseRetriever
+import src.models.schemas as models
+from src.utils.exceptions import GenerationError, RAGError
 
 
 class AnswerGenerator:
-    def __init__(self, llm, retriever=None):
+    def __init__(
+        self,
+        llm: BaseLLM,
+        retriever: Optional[BaseRetriever] = None,
+    ) -> None:
         self._llm = llm
         self._retriever = retriever
         self._augmenter = ContextAugmenter()
-        self._seen_files = dict()
+        self._seen_files: dict[Path, str] = dict()
 
-    def generate_answer(self, query: str | models.UnansweredQuestion | models.MinimalSearchResults, k: int=10):
+    def generate_answer(
+        self,
+        query: str | models.UnansweredQuestion | models.MinimalSearchResults,
+        k: int = 10,
+    ) -> models.MinimalAnswer:
         if isinstance(query, str):
             query = models.UnansweredQuestion(question=query)
 
         match query:
             case models.UnansweredQuestion():
+                if self._retriever is None:
+                    raise GenerationError("Retriever is required to answer an unanswered question.")
                 retrieved_chunks = self._retriever.retrieve(query.question, k)
-                retrieved_sources = [models.MinimalSource.model_validate(chunk, from_attributes=True) for chunk in retrieved_chunks]
+                retrieved_sources = [
+                    models.MinimalSource.model_validate(chunk, from_attributes=True)
+                    for chunk in retrieved_chunks
+                ]
             case models.MinimalSearchResults():
                 retrieved_chunks = self._build_chunks(query.retrieved_sources)
                 retrieved_sources = query.retrieved_sources
 
-        context = self._augmenter.format_context(retrieved_chunks, self._llm.tokenize)
-        messages = self._augmenter.build_messages(query.question, context)
+        try:
+            context = self._augmenter.format_context(retrieved_chunks, self._llm.tokenize)
+            messages = self._augmenter.build_messages(query.question, context)
 
-        answer = self._llm.answer(messages)
+            answer = self._llm.answer(messages)
+        except RAGError:
+            raise
+        except Exception as exc:
+            raise GenerationError(f"Failed to generate answer: {exc}") from exc
 
         return models.MinimalAnswer(
             question_id=query.question_id,
@@ -37,8 +57,8 @@ class AnswerGenerator:
             answer=answer
         )
 
-    def _build_chunks(self, minimal_sources):
-        chunks = []
+    def _build_chunks(self, minimal_sources: list[models.MinimalSource]) -> list[models.Chunk]:
+        chunks: list[models.Chunk] = []
         for cid, minimal_source in enumerate(minimal_sources):
             path = Path(minimal_source.file_path)
             if not path.is_file():
@@ -46,7 +66,10 @@ class AnswerGenerator:
             s = minimal_source.first_character_index
             e = minimal_source.last_character_index
             if path not in self._seen_files:
-                self._seen_files[path] = path.read_text(encoding='utf-8')
+                try:
+                    self._seen_files[path] = path.read_text(encoding='utf-8')
+                except (OSError, UnicodeDecodeError):
+                    continue
             content = self._seen_files[path][s:e]
             chunks.append(models.Chunk(
                 file_path=minimal_source.file_path,

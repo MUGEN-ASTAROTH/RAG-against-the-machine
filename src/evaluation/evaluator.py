@@ -1,10 +1,13 @@
-import src.models.schemas as models
-
 from pathlib import Path
+from typing import Sequence
+
+import src.models.schemas as models
+from src.utils.exceptions import EvaluationError
+
 
 class RecallEvaluator:
 
-    def compute_iou(self, src1, src2):
+    def compute_iou(self, src1: models.MinimalSource, src2: models.MinimalSource) -> float:
         if src1.file_path != src2.file_path:
             return 0.0
 
@@ -19,7 +22,13 @@ class RecallEvaluator:
 
         return intersection / union
 
-    def evaluate_query(self, retrieved, ground_truth, k: int, iou_threshold=0.05):
+    def evaluate_query(
+        self,
+        retrieved: Sequence[models.MinimalSource],
+        ground_truth: Sequence[models.MinimalSource],
+        k: int,
+        iou_threshold: float = 0.05,
+    ) -> float:
         if not ground_truth:
             return 1.0
 
@@ -35,16 +44,23 @@ class RecallEvaluator:
 
         return found / len(ground_truth)
 
-    def evaluate_dataset(self, student_results_path: Path, dataset_path: Path):
+    def evaluate_dataset(
+        self,
+        student_results_path: Path,
+        dataset_path: Path,
+    ) -> dict[str, float]:
         if not student_results_path or not dataset_path:
             return {}
 
-        student_results = models.StudentSearchResults.model_validate_json(
-            student_results_path.read_text(encoding='utf-8')
-        )
-        dataset = models.RagDataset.model_validate_json(
-            dataset_path.read_text(encoding='utf-8')
-        )
+        try:
+            student_results = models.StudentSearchResults.model_validate_json(
+                student_results_path.read_text(encoding='utf-8')
+            )
+            dataset = models.RagDataset.model_validate_json(
+                dataset_path.read_text(encoding='utf-8')
+            )
+        except (OSError, ValueError) as exc:
+            raise EvaluationError(f"Failed to load evaluation data: {exc}") from exc
 
         student_results_map = {
             minimal_search.question_id: minimal_search.retrieved_sources
