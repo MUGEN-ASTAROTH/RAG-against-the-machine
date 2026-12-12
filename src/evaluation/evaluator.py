@@ -7,7 +7,11 @@ from src.utils.exceptions import EvaluationError
 
 class RecallEvaluator:
 
-    def compute_iou(self, src1: models.MinimalSource, src2: models.MinimalSource) -> float:
+    def compute_iou(
+        self,
+        src1: models.MinimalSource,
+        src2: models.MinimalSource,
+    ) -> float:
         if src1.file_path != src2.file_path:
             return 0.0
 
@@ -39,7 +43,9 @@ class RecallEvaluator:
 
         found = 0
         for gt in ground_truth:
-            if any(self.compute_iou(gt, src) >= iou_threshold for src in top_k):
+            if any(
+                self.compute_iou(gt, src) >= iou_threshold for src in top_k
+            ):
                 found += 1
 
         return found / len(ground_truth)
@@ -60,7 +66,9 @@ class RecallEvaluator:
                 dataset_path.read_text(encoding='utf-8')
             )
         except (OSError, ValueError) as exc:
-            raise EvaluationError(f"Failed to load evaluation data: {exc}") from exc
+            raise EvaluationError(
+                f"Failed to load evaluation data: {exc}"
+            ) from exc
 
         student_results_map = {
             minimal_search.question_id: minimal_search.retrieved_sources
@@ -69,7 +77,8 @@ class RecallEvaluator:
 
         dataset_map = {
             answered.question_id: answered.sources
-            for answered in dataset.rag_questions if isinstance(answered, models.AnsweredQuestion)
+            for answered in dataset.rag_questions
+            if isinstance(answered, models.AnsweredQuestion)
         }
 
         if not dataset_map or not student_results_map:
@@ -82,7 +91,11 @@ class RecallEvaluator:
         for qid, retrieved in student_results_map.items():
             if qid in dataset_map:
                 for k in recalls:
-                    recalls[k] += self.evaluate_query(retrieved, dataset_map[qid], k)
+                    recalls[k] += self.evaluate_query(
+                        retrieved,
+                        dataset_map[qid],
+                        k,
+                    )
 
         count = len(dataset_map)
         final_recalls = dict()

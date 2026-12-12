@@ -10,14 +10,15 @@ from src.utils.exceptions import IndexingError
 
 
 class BM25Index(BaseIndex):
-    def __init__(self, k1: float = 1.5, b: float = 0.75) -> None:
+    def __init__(self, k1: float = 1.2, b: float = 0.75) -> None:
         self._k1 = k1
         self._b = b
         self._chunks: dict[int, Chunk] = {}
-        self._inverted_index: defaultdict[str, dict[int, int]] = defaultdict(dict)
+        self._inverted_index: defaultdict[str, dict[int, int]] = (
+            defaultdict(dict)
+        )
         self._doc_lengths: dict[int, int] = {}
         self._avgdl: float = 0.0
-        self._idf: dict[str, float] = {}
         self._total_tokens_len = 0
         self._STOPWORDS: frozenset[str] = frozenset({
             "a", "an", "and", "are", "as", "at", "be", "by", "can",
@@ -91,7 +92,8 @@ class BM25Index(BaseIndex):
             for chunk_id, tf in postings.items():
                 chunk_len = self._doc_lengths[chunk_id]
                 numerator = tf * (self._k1 + 1)
-                denominator = tf + self._k1 * (1 - self._b + self._b * (chunk_len / self._avgdl))
+                norm = 1 - self._b + self._b * (chunk_len / self._avgdl)
+                denominator = tf + self._k1 * norm
                 term_score = idf * (numerator / denominator)
                 if chunk_id in scored_chunks:
                     scored_chunks[chunk_id] += term_score
@@ -103,10 +105,13 @@ class BM25Index(BaseIndex):
             key=lambda cid: scored_chunks[cid],
             reverse=True,
         )[:top_k]
-        return [(scored_chunks[cid], self._chunks[cid]) for cid in top_chunk_ids]
+        return [
+            (scored_chunks[cid], self._chunks[cid])
+            for cid in top_chunk_ids
+        ]
 
     def save(self) -> None:
-        path = Path('data/processed/bm25_index.pkl')
+        path = Path('data/processed/bm25_index.bm25')
         states = {
             'chunks': self._chunks,
             'k1': self._k1,
@@ -121,10 +126,12 @@ class BM25Index(BaseIndex):
             with path.open('wb') as out_file:
                 pickle.dump(states, out_file)
         except (OSError, pickle.PickleError) as exc:
-            raise IndexingError(f"Failed to save BM25 index to {path}: {exc}") from exc
+            raise IndexingError(
+                f"Failed to save BM25 index to {path}: {exc}"
+            ) from exc
 
     def load(self) -> bool:
-        path = Path('data/processed/bm25_index.pkl')
+        path = Path('data/processed/bm25_index.bm25')
         try:
             with path.open('rb') as out_file:
                 bm25_states = pickle.load(out_file)
@@ -138,7 +145,10 @@ class BM25Index(BaseIndex):
             self._chunks = bm25_states['chunks']
             self._k1 = bm25_states['k1']
             self._b = bm25_states['b']
-            self._inverted_index = defaultdict(dict, bm25_states['inverted_index'])
+            self._inverted_index = defaultdict(
+                dict,
+                bm25_states['inverted_index'],
+            )
             self._doc_lengths = bm25_states['doc_lengths']
             self._avgdl = bm25_states['avgdl']
             self._total_tokens_len = bm25_states['tokens_len']
@@ -158,8 +168,9 @@ class BM25Index(BaseIndex):
             self._doc_lengths[chunk_id] = tokens_len
             counter = Counter(tokens)
             for token, fr in counter.items():
-                if token in self._inverted_index and chunk_id in self._inverted_index[token]:
-                    self._inverted_index[token][chunk_id] += fr
+                postings = self._inverted_index.get(token)
+                if postings is not None and chunk_id in postings:
+                    postings[chunk_id] += fr
                 else:
                     self._inverted_index[token][chunk_id] = fr
             self._chunks[chunk_id] = chunk
@@ -193,9 +204,13 @@ class BM25Index(BaseIndex):
                     if not postings:
                         self._inverted_index.pop(token, None)
 
-        self._avgdl = (self._total_tokens_len / len(self._chunks)) if self._chunks else 0.0
+        self._avgdl = (
+            (self._total_tokens_len / len(self._chunks))
+            if self._chunks
+            else 0.0
+        )
 
-    def _idf(self, word):
+    def _idf(self, word: str) -> float:
         N = len(self._chunks)
         postings = len(self._inverted_index.get(word, ()))
         return math.log(((N - postings + 0.5) / (postings + 0.5)) + 1)

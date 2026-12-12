@@ -30,10 +30,18 @@ class AnswerGenerator:
         match query:
             case models.UnansweredQuestion():
                 if self._retriever is None:
-                    raise GenerationError("Retriever is required to answer an unanswered question.")
-                retrieved_chunks = self._retriever.retrieve(query.question, k)
+                    raise GenerationError(
+                        "Retriever is required for unanswered questions."
+                    )
+                retrieved_chunks = self._retriever.retrieve(
+                    query.question,
+                    k,
+                )
                 retrieved_sources = [
-                    models.MinimalSource.model_validate(chunk, from_attributes=True)
+                    models.MinimalSource.model_validate(
+                        chunk,
+                        from_attributes=True,
+                    )
                     for chunk in retrieved_chunks
                 ]
             case models.MinimalSearchResults():
@@ -41,7 +49,10 @@ class AnswerGenerator:
                 retrieved_sources = query.retrieved_sources
 
         try:
-            context = self._augmenter.format_context(retrieved_chunks, self._llm.tokenize)
+            context = self._augmenter.format_context(
+                retrieved_chunks,
+                self._llm.tokenize,
+            )
             messages = self._augmenter.build_messages(query.question, context)
 
             answer = self._llm.answer(messages)
@@ -57,7 +68,10 @@ class AnswerGenerator:
             answer=answer
         )
 
-    def _build_chunks(self, minimal_sources: list[models.MinimalSource]) -> list[models.Chunk]:
+    def _build_chunks(
+        self,
+        minimal_sources: list[models.MinimalSource],
+    ) -> list[models.Chunk]:
         chunks: list[models.Chunk] = []
         for cid, minimal_source in enumerate(minimal_sources):
             path = Path(minimal_source.file_path)

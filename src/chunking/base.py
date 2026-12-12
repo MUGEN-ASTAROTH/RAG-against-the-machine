@@ -13,7 +13,7 @@ class BaseChunker(ABC):
         """Initialize the chunker with a maximum character length per chunk.
 
         Args:
-            max_chunk_size: Maximum number of characters allowed per chunk (default 2000).
+            max_chunk_size: Max characters per chunk (default 2000).
         """
         self._max_chunk_size = max_chunk_size
 
@@ -25,7 +25,7 @@ class BaseChunker(ABC):
 
     @abstractmethod
     def chunk(self, file_path: Path) -> List[Chunk]:
-        """Split file content into a list of chunks respecting character limits.
+        """Split file content into chunks respecting character limits.
 
         Args:
             file_path: Relative path to the source file.

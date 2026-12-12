@@ -18,7 +18,9 @@ class PythonCodeChunker(BaseChunker):
         try:
             self._cur_code = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            raise ChunkingError(f"Failed to read Python file {file_path}: {exc}") from exc
+            raise ChunkingError(
+                f"Failed to read Python file {file_path}: {exc}"
+            ) from exc
         self._cur_file = str(file_path)
         self._line_starts = self._compute_starts()
 
@@ -61,9 +63,13 @@ class PythonCodeChunker(BaseChunker):
                             chunk_id=BaseChunker.get_id()
                         ))
                     else:
-                        chunks.extend(self._fallback_sliding_window(start, end))
+                        chunks.extend(
+                            self._fallback_sliding_window(start, end)
+                        )
         else:
-            chunks.extend(self._fallback_sliding_window(*self._get_offsets(node)))
+            chunks.extend(
+                self._fallback_sliding_window(*self._get_offsets(node))
+            )
 
         return chunks
 
@@ -120,7 +126,8 @@ class PythonCodeChunker(BaseChunker):
         return chunks
 
     def _try_merge(self, nodes: List[ast.stmt], chunks: List[Chunk]) -> int:
-        if not nodes or isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        func_or_cls = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        if not nodes or isinstance(nodes[0], func_or_cls):
             return 0
 
         start, _ = self._get_offsets(nodes[0])
@@ -129,7 +136,7 @@ class PythonCodeChunker(BaseChunker):
             (
                 (i, n)
                 for i, n in enumerate(nodes)
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                if isinstance(n, func_or_cls)
             ),
             (None, None),
         )

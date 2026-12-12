@@ -1,4 +1,5 @@
 from pathlib import Path
+import pickle
 from typing import TYPE_CHECKING, Optional
 from tqdm import tqdm
 
@@ -23,16 +24,43 @@ class RAGCLI:
     """Command-line interface for the RAG against the machine pipeline."""
 
     def __init__(self) -> None:
-        """Initialize lazy service placeholders without loading heavy models."""
+        """Initialize lazy service placeholders without loading models."""
         self._index_manager: Optional["IndexManager"] = None
         self._retriever: Optional["BaseRetriever"] = None
         self._llm: Optional["BaseLLM"] = None
         self._generator: Optional["AnswerGenerator"] = None
         self._evaluator: Optional["RecallEvaluator"] = None
         self._cashe: Optional[QueryCache] = None
+        self._max_chunk_size: Optional[int] = None
+
+    def _resolve_max_chunk_size(self) -> int:
+        """Return explicit chunk size or read it from persisted state."""
+        if self._max_chunk_size is not None:
+            return self._max_chunk_size
+
+        state_file = Path("data/processed/hashed_files.state")
+        if state_file.is_file():
+            try:
+                from src.chunking.manager import ProcessedState
+
+                loaded = pickle.loads(state_file.read_bytes())
+                if (
+                    isinstance(loaded, ProcessedState)
+                    and loaded.max_chunk_size > 0
+                ):
+                    return loaded.max_chunk_size
+            except (
+                OSError,
+                pickle.PickleError,
+                EOFError,
+                ValueError,
+                AttributeError,
+            ):
+                pass
+        return 2000
 
     def _get_cache(self, require_index: bool = False) -> QueryCache:
-        """Lazily initialize QueryCache, indexing first if corpus state is missing."""
+        """Lazily create QueryCache, indexing first if state is missing."""
         if self._cashe is None:
             self._cashe = QueryCache()
 
@@ -46,15 +74,14 @@ class RAGCLI:
 
     def _get_index_manager(
         self,
-        raw_dir: Path = Path("data/raw"),
-        max_chunk_size: int = 2000,
+        raw_dir: Path = Path("data/raw")
     ) -> "IndexManager":
         """Lazily create and return the IndexManager instance."""
         from src.indexing.manager import IndexManager
 
         return IndexManager(
             raw_dir,
-            max_chunk_size
+            self._resolve_max_chunk_size(),
         )
 
     def _get_retriever(self) -> "BaseRetriever":
@@ -101,14 +128,17 @@ class RAGCLI:
             raw_dir = "data/raw"
 
         raw_dir_path = Path(raw_dir)
-        if raw_dir_path.exists() and not raw_dir_path.is_dir():
-            raise IndexingError(f"Raw directory path is not a directory: {raw_dir}")
-
-        if self._index_manager is None:
-            self._index_manager = self._get_index_manager(
-                raw_dir_path,
-                max_chunk_size
+        if not raw_dir_path.exists():
+            raise IndexingError(
+                f"Raw directory does not exist: {raw_dir}"
             )
+        if not raw_dir_path.is_dir():
+            raise IndexingError(
+                f"Raw directory path is not a directory: {raw_dir}"
+            )
+        self._max_chunk_size = max_chunk_size
+        if self._index_manager is None:
+            self._index_manager = self._get_index_manager(raw_dir_path)
 
         self._index_manager.index_corpus()
         if self._cashe is not None:
@@ -117,7 +147,7 @@ class RAGCLI:
 
     def search(self, query: str, k: int = 10) -> None:
         """Retrieve and display the top-k sources for a single query."""
-        if not query or not str(query).strip():
+        if not query or not query.strip():
             raise RetrievalError("Search query must not be empty.")
 
         if 0 >= k:
@@ -155,7 +185,7 @@ class RAGCLI:
         k: int = 10,
         save_directory: str = "data/output/search_results",
     ) -> None:
-        """Search all questions in a dataset and save StudentSearchResults JSON."""
+        """Search all questions in a dataset and save results JSON."""
         if not dataset_path:
             raise RetrievalError("Dataset path must not be empty.")
 
@@ -176,7 +206,9 @@ class RAGCLI:
                 dataset_file.read_text(encoding='utf-8')
             )
         except (OSError, ValueError) as exc:
-            raise RetrievalError(f"Failed to load dataset {dataset_path}: {exc}") from exc
+            raise RetrievalError(
+                f"Failed to load dataset {dataset_path}: {exc}"
+            ) from exc
         cache = self._get_cache(require_index=True)
         search_results = list()
 
@@ -195,7 +227,10 @@ class RAGCLI:
                 cache.set_query(question.question, k, chunks)
 
             sources = [
-                models.MinimalSource.model_validate(chunk, from_attributes=True)
+                models.MinimalSource.model_validate(
+                    chunk,
+                    from_attributes=True,
+                )
                 for chunk in chunks
             ]
             search_results.append(
@@ -251,7 +286,8 @@ class RAGCLI:
                 for idx, src in enumerate(result.retrieved_sources, start=1):
                     print(
                         f"  [{idx}] {src.file_path} "
-                        f"({src.first_character_index}:{src.last_character_index})"
+                        f"({src.first_character_index}:"
+                        f"{src.last_character_index})"
                     )
         else:
             print("Answer:")
@@ -262,17 +298,21 @@ class RAGCLI:
         student_search_results_path: str,
         save_directory: str = "data/output/search_results_and_answer",
     ) -> None:
-        """Generate grounded answers for an existing StudentSearchResults JSON."""
+        """Generate grounded answers for an existing results JSON."""
 
         if not student_search_results_path:
-            raise GenerationError("Student search results path must not be empty.")
+            raise GenerationError(
+                "Student search results path must not be empty."
+            )
 
         if not save_directory:
             save_directory = "data/output/search_results_and_answer"
 
         results_file = Path(student_search_results_path)
         if not results_file.is_file():
-            raise GenerationError(f"Search results file not found: {student_search_results_path}")
+            raise GenerationError(
+                f"Search results file not found: {student_search_results_path}"
+            )
 
         target_dir = Path(save_directory)
 
@@ -282,13 +322,17 @@ class RAGCLI:
             )
         except (OSError, ValueError) as exc:
             raise GenerationError(
-                f"Failed to load search results {student_search_results_path}: {exc}"
+                f"Failed to load search results "
+                f"{student_search_results_path}: {exc}"
             ) from exc
 
         cache = self._get_cache(require_index=False)
         answered = []
 
-        for minimal_search in tqdm(search_result.search_results, desc="Generating answers"):
+        for minimal_search in tqdm(
+            search_result.search_results,
+            desc="Generating answers",
+        ):
             cached_answer = cache.get_answer(
                 minimal_search.question,
                 search_result.k,
@@ -311,8 +355,15 @@ class RAGCLI:
 
                 self._generator = self._get_generator(False)
 
-            answer = self._generator.generate_answer(minimal_search, search_result.k)
-            cache.set_answer(minimal_search.question, search_result.k, answer.answer)
+            answer = self._generator.generate_answer(
+                minimal_search,
+                search_result.k,
+            )
+            cache.set_answer(
+                minimal_search.question,
+                search_result.k,
+                answer.answer,
+            )
             answered.append(answer)
 
         result = models.StudentSearchResultsAndAnswer(
@@ -322,7 +373,10 @@ class RAGCLI:
 
         target_dir.mkdir(parents=True, exist_ok=True)
         output_path = target_dir / results_file.name
-        output_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+        output_path.write_text(
+            result.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
 
         print(f"Processed {len(result.search_results)} questions.")
         print(f"Saved student_search_results_and_answer to {output_path}")
@@ -335,14 +389,18 @@ class RAGCLI:
         """Compute and display Recall@k against a ground-truth dataset."""
 
         if not student_search_results_path:
-            raise EvaluationError("Student search results path must not be empty.")
+            raise EvaluationError(
+                "Student search results path must not be empty."
+            )
 
         if not dataset_path:
             raise EvaluationError("Dataset path must not be empty.")
 
         results_file = Path(student_search_results_path)
         if not results_file.is_file():
-            raise EvaluationError(f"Search results file not found: {student_search_results_path}")
+            raise EvaluationError(
+                f"Search results file not found: {student_search_results_path}"
+            )
 
         dataset_file = Path(dataset_path)
         if not dataset_file.is_file():
@@ -357,7 +415,9 @@ class RAGCLI:
                 dataset_file
             )
         except (OSError, ValueError) as exc:
-            raise EvaluationError(f"Failed to evaluate dataset: {exc}") from exc
+            raise EvaluationError(
+                f"Failed to evaluate dataset: {exc}"
+            ) from exc
         is_valid = bool(recall)
 
         print("Student data is valid:", is_valid)
@@ -365,4 +425,7 @@ class RAGCLI:
         if is_valid:
             print("Evaluation Results")
             print("=" * 50)
-            print(" ".join(f"{key}: {value:.3f}" for key, value in recall.items()))
+            summary = " ".join(
+                f"{key}: {value:.3f}" for key, value in recall.items()
+            )
+            print(summary)

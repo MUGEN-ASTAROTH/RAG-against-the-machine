@@ -15,11 +15,13 @@ class QueryCacheState(Enum):
 
 
 class QueryCache:
-    """Two-tier (in-memory LRU + persistent disk) cache for queries and answers."""
+    """Two-tier (in-memory LRU + persistent disk) query/answer cache."""
 
     def __init__(
         self,
-        processed_state_file: Path = Path("data/processed/hashed_files.pkl"),
+        processed_state_file: Path = Path(
+            "data/processed/hashed_files.state"
+        ),
         cache_dir: Path = Path("data/processed/cache"),
         max_size: int = 1024,
     ) -> None:
@@ -32,7 +34,9 @@ class QueryCache:
         self._state = QueryCacheState.OUTOFDATE
 
         if self._cache_dir.exists() and not self._cache_dir.is_dir():
-            raise CacheError(f"Cache path is not a directory: {self._cache_dir}")
+            raise CacheError(
+                f"Cache path is not a directory: {self._cache_dir}"
+            )
         self._cache_dir.mkdir(parents=True, exist_ok=True)
 
         self._check_fingerprint()
@@ -42,7 +46,7 @@ class QueryCache:
         return self._state
 
     def _check_fingerprint(self) -> None:
-        fingerprint_file: Path = self._cache_dir / "fingerprint.pkl"
+        fingerprint_file: Path = self._cache_dir / "fingerprint.state"
 
         if not self._processed_state_file.is_file():
             self.clear()
@@ -55,7 +59,8 @@ class QueryCache:
             ).hexdigest()
         except OSError as exc:
             raise CacheError(
-                f"Failed to read state file {self._processed_state_file}: {exc}"
+                f"Failed to read state file "
+                f"{self._processed_state_file}: {exc}"
             ) from exc
 
         old_fingerprint = None
@@ -75,7 +80,9 @@ class QueryCache:
             with fingerprint_file.open("wb") as f_obj:
                 pickle.dump(new_fingerprint, f_obj)
         except (OSError, pickle.PickleError) as exc:
-            raise CacheError(f"Failed to write fingerprint file {fingerprint_file}: {exc}") from exc
+            raise CacheError(
+                f"Failed to write fingerprint file {fingerprint_file}: {exc}"
+            ) from exc
         self._state = QueryCacheState.READY
 
     @staticmethod
@@ -100,7 +107,7 @@ class QueryCache:
             value = list(self._memory_lru[key])
             self._memory_lru.move_to_end(key)
         else:
-            query_path = self._cache_dir / f"{key}.pkl"
+            query_path = self._cache_dir / f"{key}.cache"
             if query_path.is_file():
                 try:
                     with query_path.open("rb") as f_obj:
@@ -119,17 +126,24 @@ class QueryCache:
     def set_query(self, query: str, k: int, results: list[Chunk]) -> None:
         """Store retrieved sources for (query, k) in memory LRU and on disk."""
 
+        query = query.strip()
+
+        if not query or not results:
+            return
+
         key = self._make_key("query", query, k)
 
         self._memory_lru[key] = results
         self._memory_lru.move_to_end(key)
 
-        query_path = self._cache_dir / f"{key}.pkl"
+        query_path = self._cache_dir / f"{key}.cache"
         try:
             with query_path.open("wb") as f_obj:
                 pickle.dump(results, f_obj)
         except (OSError, pickle.PickleError) as exc:
-            raise CacheError(f"Failed to write query cache entry {query_path}: {exc}") from exc
+            raise CacheError(
+                f"Failed to write query cache entry {query_path}: {exc}"
+            ) from exc
 
         self._enforce_memory_lru()
 
@@ -143,7 +157,7 @@ class QueryCache:
             value = str(self._memory_lru[key])
             self._memory_lru.move_to_end(key)
         else:
-            answer_path = self._cache_dir / f"{key}.pkl"
+            answer_path = self._cache_dir / f"{key}.cache"
             if answer_path.is_file():
                 try:
                     with answer_path.open("rb") as f_obj:
@@ -162,17 +176,24 @@ class QueryCache:
     def set_answer(self, query: str, k: int, answer: str) -> None:
         """Store generated answer for (query, k) in memory LRU and on disk."""
 
+        query = query.strip()
+
+        if not query or not answer:
+            return
+
         key = self._make_key("answer", query, k)
 
         self._memory_lru[key] = answer
         self._memory_lru.move_to_end(key)
 
-        answer_path = self._cache_dir / f"{key}.pkl"
+        answer_path = self._cache_dir / f"{key}.cache"
         try:
             with answer_path.open("wb") as f_obj:
                 pickle.dump(answer, f_obj)
         except (OSError, pickle.PickleError) as exc:
-            raise CacheError(f"Failed to write answer cache entry {answer_path}: {exc}") from exc
+            raise CacheError(
+                f"Failed to write answer cache entry {answer_path}: {exc}"
+            ) from exc
 
         self._enforce_memory_lru()
 

@@ -19,20 +19,30 @@ class ContextAugmenter:
         tokens_counter = 0
         for chunk in sources:
             chunk_tokens = len(tokenizer(chunk.content))
-            if tokens_counter + chunk_tokens > self._max_tokens and tokens_counter > 0:
+            if (
+                tokens_counter + chunk_tokens > self._max_tokens
+                and tokens_counter > 0
+            ):
                 break
-            cur_start, cur_end = chunk.first_character_index, chunk.last_character_index
+            cur_start = chunk.first_character_index
+            cur_end = chunk.last_character_index
             if chunk.file_path in formated_context:
                 prev_start, prev_end = formated_context[chunk.file_path][-1][1]
-                if prev_start < cur_start <= prev_end or cur_start == prev_end + 1:
+                if (
+                    prev_start < cur_start <= prev_end
+                    or cur_start == prev_end + 1
+                ):
                     overlapping_start = cur_start - prev_start
-                    new_content = (
-                        formated_context[chunk.file_path][-1][0][:overlapping_start]
-                        + chunk.content
-                    )
-                    formated_context[chunk.file_path][-1] = [new_content, (prev_start, cur_end)]
+                    prev_text = formated_context[chunk.file_path][-1][0]
+                    new_content = prev_text[:overlapping_start] + chunk.content
+                    formated_context[chunk.file_path][-1] = [
+                        new_content,
+                        (prev_start, cur_end),
+                    ]
                 else:
-                    formated_context[chunk.file_path].append([chunk.content, (cur_start, cur_end)])
+                    formated_context[chunk.file_path].append(
+                        [chunk.content, (cur_start, cur_end)]
+                    )
             else:
                 s, e = chunk.first_character_index, chunk.last_character_index
                 formated_context[chunk.file_path] = [[chunk.content, (s, e)]]
@@ -57,11 +67,14 @@ class ContextAugmenter:
             "You are a concise technical assistant for the vLLM codebase. "
             "Answer using ONLY the provided context snippets. "
             "Mention the relevant file path when helpful. "
-            "If the context does not contain the answer, say so clearly and do not guess."
+            "If the context does not contain the answer, "
+            "say so clearly and do not guess."
         )
 
         if not context.strip():
-            user_prompt = f"No relevant context was found.\n\nQuestion: {query}"
+            user_prompt = (
+                f"No relevant context was found.\n\nQuestion: {query}"
+            )
         else:
             user_prompt = (
                 f"Context:\n{context}\n"

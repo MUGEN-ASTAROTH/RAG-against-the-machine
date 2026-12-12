@@ -9,8 +9,9 @@ from src.utils.exceptions import ChunkingError
 class DocumentChunker(BaseChunker):
     def __init__(self, max_chunk_size: int = 2000) -> None:
         super().__init__(max_chunk_size)
-        capacity = (max_chunk_size // 3, max_chunk_size)
-        overlap = max_chunk_size // 9
+        low = max(1, max_chunk_size // 8)
+        capacity = (low, max(low, max_chunk_size))
+        overlap = min(max_chunk_size // 9, low - 1)
 
         self._md_splitter = MarkdownSplitter(
             capacity=capacity,
@@ -22,7 +23,9 @@ class DocumentChunker(BaseChunker):
             overlap=overlap,
             trim=False,
         )
-        self._active_splitter: MarkdownSplitter | TextSplitter = self._md_splitter
+        self._active_splitter: MarkdownSplitter | TextSplitter = (
+            self._md_splitter
+        )
 
     def _set_splitter(self, file_path: Path) -> None:
         ext = file_path.suffix.lower()
@@ -31,7 +34,9 @@ class DocumentChunker(BaseChunker):
         elif ext == ".txt":
             self._active_splitter = self._txt_splitter
         else:
-            raise ChunkingError(f"Unsupported file extension: {file_path.suffix!r}")
+            raise ChunkingError(
+                f"Unsupported file extension: {file_path.suffix!r}"
+            )
 
     def chunk(self, file_path: Path) -> List[Chunk]:
         self._set_splitter(file_path)
@@ -39,7 +44,9 @@ class DocumentChunker(BaseChunker):
         try:
             content = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            raise ChunkingError(f"Failed to read document {file_path}: {exc}") from exc
+            raise ChunkingError(
+                f"Failed to read document {file_path}: {exc}"
+            ) from exc
 
         if not content:
             return []
@@ -52,5 +59,7 @@ class DocumentChunker(BaseChunker):
                 content=chunk_text,
                 chunk_id=BaseChunker.get_id()
             )
-            for start, chunk_text in self._active_splitter.chunk_indices(content)
+            for start, chunk_text in self._active_splitter.chunk_indices(
+                content
+            )
         ]

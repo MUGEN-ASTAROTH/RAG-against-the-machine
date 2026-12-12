@@ -21,10 +21,16 @@ class IndexManager:
         self._processed_dir = Path("data/processed")
         self._max_chunk_size = max_chunk_size
         if self._raw_dir.exists() and not self._raw_dir.is_dir():
-            raise IndexingError(f"Raw path is not a directory: {self._raw_dir}")
+            raise IndexingError(
+                f"Raw path is not a directory: {self._raw_dir}"
+            )
         self._raw_dir.mkdir(parents=True, exist_ok=True)
         self._processed_dir.mkdir(parents=True, exist_ok=True)
-        self._chunker = ChunkManager(self._raw_dir, self._processed_dir, self._max_chunk_size)
+        self._chunker = ChunkManager(
+            self._raw_dir,
+            self._processed_dir,
+            self._max_chunk_size,
+        )
         self._indexers = [
             WeightedIndexer(BM25Index(), 1.0),
             WeightedIndexer(VectorIndex(), 0.30)
@@ -44,7 +50,9 @@ class IndexManager:
 
         diff = self._chunker.run()
         try:
-            with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
+            with ThreadPoolExecutor(
+                max_workers=len(self._indexers)
+            ) as executor:
                 futures = [
                     executor.submit(self._apply_diff, indexer.indexer, diff)
                     for indexer in self._indexers
@@ -55,7 +63,8 @@ class IndexManager:
             raise
         except Exception as exc:
             raise IndexingError(f"Failed to index corpus: {exc}") from exc
-        if diff.any_changes or not (self._processed_dir / "hashed_files.pkl").is_file():
+        state_file = self._processed_dir / "hashed_files.state"
+        if diff.any_changes or not state_file.is_file():
             self._chunker.save_processed_state()
         self._loaded = True
 
@@ -92,9 +101,14 @@ class IndexManager:
         top_chunks: list[RankedChunks] = []
         with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
             futures = [
-                (executor.submit(indexer.indexer.search, query, top_k), indexer.weight)
+                (
+                    executor.submit(indexer.indexer.search, query, top_k),
+                    indexer.weight,
+                )
                 for indexer in self._indexers
             ]
             for future, indexer_weight in futures:
-                top_chunks.append(RankedChunks(future.result(), indexer_weight))
+                top_chunks.append(
+                    RankedChunks(future.result(), indexer_weight)
+                )
         return top_chunks

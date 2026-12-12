@@ -19,10 +19,9 @@ class HybridRetriever(BaseRetriever):
         self._indexmanager = indexmanager
         self._rrf_k = rrf_k
         self._weight = weight
-        # self._indexmanager.index_corpus()
 
     def retrieve(self, query: str, k: int) -> list[Chunk]:
-        if not query or not str(query).strip() or k <= 0:
+        if not query or not query.strip() or k <= 0:
             return []
 
         try:

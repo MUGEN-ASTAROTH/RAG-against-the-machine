@@ -17,7 +17,9 @@ class VectorIndex(BaseIndex):
         self._embeddings: Any = None
         self._chunks: dict[int, Chunk] = dict()
         self._chunk_ids: list[int] = []
-        self._QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+        self._QUERY_PREFIX = (
+            "Represent this sentence for searching relevant passages: "
+        )
 
     def _get_model(self) -> Any:
         if self._model is None:
@@ -28,7 +30,8 @@ class VectorIndex(BaseIndex):
                         self._model = SentenceTransformer(self._model_name)
                     except Exception as exc:
                         raise IndexingError(
-                            f"Failed to load embedding model {self._model_name}: {exc}"
+                            f"Failed to load embedding model "
+                            f"{self._model_name}: {exc}"
                         ) from exc
         return self._model
 
@@ -46,7 +49,8 @@ class VectorIndex(BaseIndex):
 
         for cid, chunk in self._chunks.items():
             self._chunk_ids.append(cid)
-            sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
+            hint = self._path_hint(Path(chunk.file_path))
+            sentences.append(hint + chunk.content)
 
         self._embeddings = self._get_model().encode(
             sentences,
@@ -56,7 +60,12 @@ class VectorIndex(BaseIndex):
         )
 
     def search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
-        if not query or top_k <= 0 or self._embeddings is None or not self._chunk_ids:
+        if (
+            not query
+            or top_k <= 0
+            or self._embeddings is None
+            or not self._chunk_ids
+        ):
             return []
 
         query_embedding = self._get_model().encode(
@@ -82,7 +91,8 @@ class VectorIndex(BaseIndex):
         for chunk_id, chunk in chunks.items():
             self._chunk_ids.append(chunk_id)
             self._chunks[chunk_id] = chunk
-            sentences.append(self._path_hint(Path(chunk.file_path)) + chunk.content)
+            hint = self._path_hint(Path(chunk.file_path))
+            sentences.append(hint + chunk.content)
             index += 1
 
         new_embeddings = self._get_model().encode(
@@ -100,7 +110,9 @@ class VectorIndex(BaseIndex):
         if not chunks:
             return
 
-        keep_idx = [i for i, cid in enumerate(self._chunk_ids) if cid not in chunks]
+        keep_idx = [
+            i for i, cid in enumerate(self._chunk_ids) if cid not in chunks
+        ]
         if self._embeddings is not None:
             self._embeddings = self._embeddings[keep_idx] if keep_idx else None
         self._chunk_ids = [self._chunk_ids[i] for i in keep_idx]
@@ -108,7 +120,7 @@ class VectorIndex(BaseIndex):
             self._chunks.pop(cid, None)
 
     def load(self) -> bool:
-        path = Path('data/processed/vector_index.pkl')
+        path = Path('data/processed/vector_index.vec')
         try:
             with path.open("rb") as file_obj:
                 vector_states = pickle.load(file_obj)
@@ -127,7 +139,7 @@ class VectorIndex(BaseIndex):
         return True
 
     def save(self) -> None:
-        path = Path('data/processed/vector_index.pkl')
+        path = Path('data/processed/vector_index.vec')
 
         vector_states = {
             "embeddings": self._embeddings,
@@ -139,4 +151,6 @@ class VectorIndex(BaseIndex):
             with path.open('wb') as out_file:
                 pickle.dump(vector_states, out_file)
         except (OSError, pickle.PickleError) as exc:
-            raise IndexingError(f"Failed to save vector index to {path}: {exc}") from exc
+            raise IndexingError(
+                f"Failed to save vector index to {path}: {exc}"
+            ) from exc

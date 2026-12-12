@@ -16,10 +16,16 @@ class QwenLLM(BaseLLM):
                 device_map="auto"
             )
         except Exception as exc:
-            raise GenerationError(f"Failed to load LLM {model_name}: {exc}") from exc
+            raise GenerationError(
+                f"Failed to load LLM {model_name}: {exc}"
+            ) from exc
         super().__init__(llm, tokenizer)
 
-    def answer(self, messages: list[dict[str, str]], enable_thinking: bool = False) -> str:
+    def answer(
+        self,
+        messages: list[dict[str, str]],
+        enable_thinking: bool = False,
+    ) -> str:
         try:
             text = self._tokenizer.apply_chat_template(
                 messages,
@@ -43,14 +49,14 @@ class QwenLLM(BaseLLM):
 
             answer_tokens = generated_tokens[0][len(model_inputs[0]):].tolist()
 
-            answer = self._tokenizer.decode(
+            answer = str(self._tokenizer.decode(
                 answer_tokens,
                 skip_special_tokens=True
-            )
+            ))
         except Exception as exc:
             raise GenerationError(f"LLM generation failed: {exc}") from exc
 
         return answer.strip()
 
     def tokenize(self, text: str) -> list[int]:
-        return self._tokenizer.encode(text)
+        return [int(tok) for tok in self._tokenizer.encode(text)]
