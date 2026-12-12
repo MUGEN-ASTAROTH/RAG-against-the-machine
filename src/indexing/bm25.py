@@ -76,8 +76,6 @@ class BM25Index(BaseIndex):
         self._avgdl = chunks_len / len(self._chunks)
         self._total_tokens_len = chunks_len
 
-        self._calc_idf()
-
     def search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
         if not query or top_k <= 0 or not self._chunks or self._avgdl <= 0:
             return []
@@ -89,7 +87,7 @@ class BM25Index(BaseIndex):
             if token not in self._inverted_index:
                 continue
             postings = self._inverted_index[token]
-            idf = self._idf[token]
+            idf = self._idf(token)
             for chunk_id, tf in postings.items():
                 chunk_len = self._doc_lengths[chunk_id]
                 numerator = tf * (self._k1 + 1)
@@ -116,7 +114,6 @@ class BM25Index(BaseIndex):
             'inverted_index': self._inverted_index,
             'doc_lengths': self._doc_lengths,
             'avgdl': self._avgdl,
-            'idf': self._idf,
             'tokens_len': self._total_tokens_len
         }
 
@@ -144,7 +141,6 @@ class BM25Index(BaseIndex):
             self._inverted_index = defaultdict(dict, bm25_states['inverted_index'])
             self._doc_lengths = bm25_states['doc_lengths']
             self._avgdl = bm25_states['avgdl']
-            self._idf = bm25_states['idf']
             self._total_tokens_len = bm25_states['tokens_len']
         except (KeyError, TypeError):
             return False
@@ -171,41 +167,35 @@ class BM25Index(BaseIndex):
         self._avgdl = total_len / len(self._chunks)
         self._total_tokens_len = total_len
 
-        self._calc_idf()
-
-    def _calc_idf(self) -> None:
-        self._idf.clear()
-        N = len(self._chunks)
-        for word, postings in self._inverted_index.items():
-            df = len(postings)
-            score = math.log(((N - df + 0.5) / (df + 0.5)) + 1)
-            self._idf[word] = score
-
     def remove_documents(self, chunks: dict[int, Chunk]) -> None:
         if not chunks:
             return
 
-        for chunk_id, chunk in chunks.items():
-            if chunk_id not in self._chunks:
+        for chunk_id in chunks:
+            old_chunk = self._chunks.pop(chunk_id, None)
+            if old_chunk is None:
                 continue
-            skip_stopwords = True
-            if Path(chunk.file_path).suffix != '.py':
-                skip_stopwords = False
+
+            path = Path(old_chunk.file_path)
+            skip_stopwords = path.suffix == ".py"
             tokens = self._tokenize(
-                self._path_hint(Path(chunk.file_path)) + chunk.content,
+                self._path_hint(path) + old_chunk.content,
                 skip_stopwords,
             )
-            self._total_tokens_len = max(0, self._total_tokens_len - len(tokens))
-            self._doc_lengths.pop(chunk_id, None)
-            unique_tokens = set(tokens)
-            for token in unique_tokens:
+
+            doc_len = self._doc_lengths.pop(chunk_id, 0)
+            self._total_tokens_len = max(0, self._total_tokens_len - doc_len)
+
+            for token in set(tokens):
                 postings = self._inverted_index.get(token)
                 if postings is not None:
                     postings.pop(chunk_id, None)
                     if not postings:
                         self._inverted_index.pop(token, None)
-            self._chunks.pop(chunk_id, None)
 
         self._avgdl = (self._total_tokens_len / len(self._chunks)) if self._chunks else 0.0
 
-        self._calc_idf()
+    def _idf(self, word):
+        N = len(self._chunks)
+        postings = len(self._inverted_index.get(word, ()))
+        return math.log(((N - postings + 0.5) / (postings + 0.5)) + 1)

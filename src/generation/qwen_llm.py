@@ -43,14 +43,14 @@ class QwenLLM(BaseLLM):
 
             answer_tokens = generated_tokens[0][len(model_inputs[0]):].tolist()
 
-            answer = str(self._tokenizer.decode(
+            answer = self._tokenizer.decode(
                 answer_tokens,
                 skip_special_tokens=True
-            ))
+            )
         except Exception as exc:
             raise GenerationError(f"LLM generation failed: {exc}") from exc
 
         return answer.strip()
 
     def tokenize(self, text: str) -> list[int]:
-        return [int(tok) for tok in self._tokenizer.encode(text)]
+        return self._tokenizer.encode(text)
