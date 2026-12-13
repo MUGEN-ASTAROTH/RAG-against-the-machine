@@ -24,7 +24,7 @@ class PythonCodeChunker(BaseChunker):
         Returns:
             List of top-level AST statement nodes.
         """
-        return list(ast.parse(self._cur_code).body)
+        return ast.parse(self._cur_code).body
 
     def _init_chunker(self, file_path: Path) -> None:
         """Load file text and precompute character offsets per line.

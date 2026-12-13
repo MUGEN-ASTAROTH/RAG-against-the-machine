@@ -29,9 +29,9 @@ class RecallEvaluator:
         s2, e2 = src2.first_character_index, src2.last_character_index
 
         intersection = max(0, min(e1, e2) - max(s1, s2))
-        union = max(e1, e2) - min(s1, s2)
+        union = max(0, max(e1, e2) - min(s1, s2))
 
-        if intersection == 0 or union <= 0:
+        if intersection == 0 or union == 0:
             return 0.0
 
         return intersection / union
@@ -60,7 +60,7 @@ class RecallEvaluator:
         if not retrieved or k <= 0:
             return 0.0
 
-        top_k = retrieved[:min(k, len(retrieved))]
+        top_k = retrieved[:k]
 
         found = 0
         for gt in ground_truth:

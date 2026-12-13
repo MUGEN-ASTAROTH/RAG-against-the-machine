@@ -90,14 +90,28 @@ class QueryCache:
             return
 
         self.clear()
-        try:
-            with fingerprint_file.open("wb") as f_obj:
-                pickle.dump(new_fingerprint, f_obj)
-        except (OSError, pickle.PickleError) as exc:
-            raise CacheError(
-                f"Failed to write fingerprint file {fingerprint_file}: {exc}"
-            ) from exc
+        self._write_pickle(fingerprint_file, new_fingerprint, "fingerprint")
         self._state = QueryCacheState.READY
+
+    @staticmethod
+    def _write_pickle(path: Path, payload: Any, label: str) -> None:
+        """Atomically serialize a payload to disk using a temporary file.
+
+        Args:
+            path: Destination cache or metadata file path.
+            payload: Pickle-serializable object to persist.
+            label: Human-readable entry label used in error messages.
+        """
+        tmp_path = path.with_suffix(".tmp")
+        try:
+            with tmp_path.open("wb") as f_obj:
+                pickle.dump(payload, f_obj)
+            tmp_path.replace(path)
+        except (OSError, pickle.PickleError) as exc:
+            tmp_path.unlink(missing_ok=True)
+            raise CacheError(
+                f"Failed to write {label} file {path}: {exc}"
+            ) from exc
 
     @staticmethod
     def _normalize_query(query: str) -> str:
@@ -183,13 +197,7 @@ class QueryCache:
         self._memory_lru.move_to_end(key)
 
         query_path = self._cache_dir / f"{key}.cache"
-        try:
-            with query_path.open("wb") as f_obj:
-                pickle.dump(results, f_obj)
-        except (OSError, pickle.PickleError) as exc:
-            raise CacheError(
-                f"Failed to write query cache entry {query_path}: {exc}"
-            ) from exc
+        self._write_pickle(query_path, results, "query cache entry")
 
         self._enforce_memory_lru()
 
@@ -245,13 +253,7 @@ class QueryCache:
         self._memory_lru.move_to_end(key)
 
         answer_path = self._cache_dir / f"{key}.cache"
-        try:
-            with answer_path.open("wb") as f_obj:
-                pickle.dump(answer, f_obj)
-        except (OSError, pickle.PickleError) as exc:
-            raise CacheError(
-                f"Failed to write answer cache entry {answer_path}: {exc}"
-            ) from exc
+        self._write_pickle(answer_path, answer, "answer cache entry")
 
         self._enforce_memory_lru()
 
