@@ -10,7 +10,10 @@ from src.utils.exceptions import IndexingError
 
 
 class VectorIndex(BaseIndex):
+    """Dense semantic index powered by Sentence-Transformers embeddings."""
+
     def __init__(self) -> None:
+        """Initialize model configuration and empty embedding state."""
         self._model_name = 'BAAI/bge-small-en-v1.5'
         self._model: Any = None
         self._model_lock = threading.Lock()
@@ -22,6 +25,11 @@ class VectorIndex(BaseIndex):
         )
 
     def _get_model(self) -> Any:
+        """Lazily load and cache the SentenceTransformer model safely.
+
+        Returns:
+            Loaded SentenceTransformer instance.
+        """
         if self._model is None:
             with self._model_lock:
                 if self._model is None:
@@ -37,9 +45,19 @@ class VectorIndex(BaseIndex):
 
     @property
     def chunks(self) -> dict[int, Chunk]:
+        """Return indexed chunks keyed by chunk ID.
+
+        Returns:
+            Mapping from chunk_id to Chunk.
+        """
         return self._chunks
 
     def build(self, chunks: dict[int, Chunk]) -> None:
+        """Encode all chunks with path hints and build the vector matrix.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to embed.
+        """
         if not chunks:
             return
 
@@ -60,6 +78,15 @@ class VectorIndex(BaseIndex):
         )
 
     def search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
+        """Retrieve top chunks ranked by cosine similarity to query.
+
+        Args:
+            query: Search query string.
+            top_k: Maximum number of results to return.
+
+        Returns:
+            List of (cosine_similarity, Chunk) tuples sorted descending.
+        """
         if (
             not query
             or top_k <= 0
@@ -82,6 +109,11 @@ class VectorIndex(BaseIndex):
         ]
 
     def add_documents(self, chunks: dict[int, Chunk]) -> None:
+        """Encode and append new chunks to the existing vector index.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to add.
+        """
         if not chunks:
             return
 
@@ -107,6 +139,11 @@ class VectorIndex(BaseIndex):
             self._embeddings = np.vstack([self._embeddings, new_embeddings])
 
     def remove_documents(self, chunks: dict[int, Chunk]) -> None:
+        """Remove chunks and drop their rows from the embedding matrix.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to remove.
+        """
         if not chunks:
             return
 
@@ -120,6 +157,11 @@ class VectorIndex(BaseIndex):
             self._chunks.pop(cid, None)
 
     def load(self) -> bool:
+        """Load persisted embeddings and chunk metadata from disk.
+
+        Returns:
+            True if saved vector state loaded cleanly, False otherwise.
+        """
         path = Path('data/processed/vector_index.vec')
         try:
             with path.open("rb") as file_obj:
@@ -139,6 +181,7 @@ class VectorIndex(BaseIndex):
         return True
 
     def save(self) -> None:
+        """Persist embeddings, chunk IDs, and chunk metadata to disk."""
         path = Path('data/processed/vector_index.vec')
 
         vector_states = {

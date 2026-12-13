@@ -34,7 +34,11 @@ class RAGCLI:
         self._max_chunk_size: Optional[int] = None
 
     def _resolve_max_chunk_size(self) -> int:
-        """Return explicit chunk size or read it from persisted state."""
+        """Return explicit chunk size or read it from persisted state.
+
+        Returns:
+            Resolved maximum character length per chunk.
+        """
         if self._max_chunk_size is not None:
             return self._max_chunk_size
 
@@ -60,7 +64,14 @@ class RAGCLI:
         return 2000
 
     def _get_cache(self, require_index: bool = False) -> QueryCache:
-        """Lazily create QueryCache, indexing first if state is missing."""
+        """Lazily create QueryCache, indexing first if state is missing.
+
+        Args:
+            require_index: Whether to trigger corpus indexing when out of date.
+
+        Returns:
+            Initialized QueryCache instance.
+        """
         if self._cashe is None:
             self._cashe = QueryCache()
 
@@ -76,7 +87,14 @@ class RAGCLI:
         self,
         raw_dir: Path = Path("data/raw")
     ) -> "IndexManager":
-        """Lazily create and return the IndexManager instance."""
+        """Lazily create and return the IndexManager instance.
+
+        Args:
+            raw_dir: Directory containing source documents and code.
+
+        Returns:
+            Configured IndexManager instance.
+        """
         from src.indexing.manager import IndexManager
 
         return IndexManager(
@@ -85,7 +103,11 @@ class RAGCLI:
         )
 
     def _get_retriever(self) -> "BaseRetriever":
-        """Lazily create and return the HybridRetriever instance."""
+        """Lazily create and return the HybridRetriever instance.
+
+        Returns:
+            Configured HybridRetriever instance.
+        """
         from src.retrieval.hybrid import HybridRetriever
 
         if self._index_manager is None:
@@ -94,7 +116,14 @@ class RAGCLI:
         return HybridRetriever(self._index_manager)
 
     def _get_generator(self, with_retriever: bool = True) -> "AnswerGenerator":
-        """Lazily create and return the AnswerGenerator instance."""
+        """Lazily create and return the AnswerGenerator instance.
+
+        Args:
+            with_retriever: Whether to attach the retriever to the generator.
+
+        Returns:
+            Configured AnswerGenerator instance.
+        """
         from src.generation.generator import AnswerGenerator
 
         if self._llm is None:
@@ -107,7 +136,11 @@ class RAGCLI:
         )
 
     def _get_evaluator(self) -> "RecallEvaluator":
-        """Lazily create and return the RecallEvaluator instance."""
+        """Lazily create and return the RecallEvaluator instance.
+
+        Returns:
+            New RecallEvaluator instance.
+        """
         from src.evaluation.evaluator import RecallEvaluator
 
         return RecallEvaluator()
@@ -117,7 +150,12 @@ class RAGCLI:
         max_chunk_size: int = 2000,
         raw_dir: str = "data/raw",
     ) -> None:
-        """Ingest raw files and persist indices under data/processed/."""
+        """Ingest raw files and persist indices under data/processed/.
+
+        Args:
+            max_chunk_size: Maximum character length per chunk (1..2000).
+            raw_dir: Directory containing source corpus files.
+        """
         if max_chunk_size <= 0:
             max_chunk_size = 2000
 
@@ -146,7 +184,12 @@ class RAGCLI:
         print("Ingestion complete! Indices saved under data/processed/")
 
     def search(self, query: str, k: int = 10) -> None:
-        """Retrieve and display the top-k sources for a single query."""
+        """Retrieve and display the top-k sources for a single query.
+
+        Args:
+            query: Search query string.
+            k: Number of top matching sources to display.
+        """
         if not query or not query.strip():
             raise RetrievalError("Search query must not be empty.")
 
@@ -185,7 +228,13 @@ class RAGCLI:
         k: int = 10,
         save_directory: str = "data/output/search_results",
     ) -> None:
-        """Search all questions in a dataset and save results JSON."""
+        """Search all questions in a dataset and save results JSON.
+
+        Args:
+            dataset_path: Path to input RagDataset JSON file.
+            k: Number of sources to retrieve per question.
+            save_directory: Output folder for StudentSearchResults JSON.
+        """
         if not dataset_path:
             raise RetrievalError("Dataset path must not be empty.")
 
@@ -250,7 +299,12 @@ class RAGCLI:
         print(f"Saved student_search_results to {out_path}")
 
     def answer(self, query: str, k: int = 5) -> None:
-        """Retrieve context and generate an answer for a single query."""
+        """Retrieve context and generate an answer for a single query.
+
+        Args:
+            query: Question string to answer.
+            k: Number of retrieved chunks passed as context.
+        """
         if not query or not str(query).strip():
             raise GenerationError("Question must not be empty.")
 
@@ -298,8 +352,12 @@ class RAGCLI:
         student_search_results_path: str,
         save_directory: str = "data/output/search_results_and_answer",
     ) -> None:
-        """Generate grounded answers for an existing results JSON."""
+        """Generate grounded answers for an existing results JSON.
 
+        Args:
+            student_search_results_path: Path to StudentSearchResults JSON.
+            save_directory: Output folder for answered dataset JSON.
+        """
         if not student_search_results_path:
             raise GenerationError(
                 "Student search results path must not be empty."
@@ -386,8 +444,12 @@ class RAGCLI:
         student_search_results_path: str,
         dataset_path: str,
     ) -> None:
-        """Compute and display Recall@k against a ground-truth dataset."""
+        """Compute and display Recall@k against a ground-truth dataset.
 
+        Args:
+            student_search_results_path: Path to StudentSearchResults JSON.
+            dataset_path: Path to reference AnsweredQuestion dataset JSON.
+        """
         if not student_search_results_path:
             raise EvaluationError(
                 "Student search results path must not be empty."

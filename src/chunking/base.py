@@ -19,6 +19,11 @@ class BaseChunker(ABC):
 
     @classmethod
     def get_id(cls) -> int:
+        """Allocate and return the next monotonically increasing chunk ID.
+
+        Returns:
+            Unique integer identifier for a newly created chunk.
+        """
         cur_id = cls._counter
         cls._counter += 1
         return cur_id

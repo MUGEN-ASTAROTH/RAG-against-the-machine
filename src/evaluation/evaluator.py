@@ -6,12 +6,22 @@ from src.utils.exceptions import EvaluationError
 
 
 class RecallEvaluator:
+    """Compute Character-IoU and Recall@k metrics over search results."""
 
     def compute_iou(
         self,
         src1: models.MinimalSource,
         src2: models.MinimalSource,
     ) -> float:
+        """Compute character-span Intersection-over-Union for two sources.
+
+        Args:
+            src1: First source span.
+            src2: Second source span.
+
+        Returns:
+            Character-span IoU in [0.0, 1.0], or 0.0 for different files.
+        """
         if src1.file_path != src2.file_path:
             return 0.0
 
@@ -33,6 +43,17 @@ class RecallEvaluator:
         k: int,
         iou_threshold: float = 0.05,
     ) -> float:
+        """Compute Recall@k for a single question.
+
+        Args:
+            retrieved: Ordered retrieved source spans.
+            ground_truth: Reference ground-truth source spans.
+            k: Cutoff rank k.
+            iou_threshold: Minimum Character-IoU required for a match.
+
+        Returns:
+            Fraction of ground-truth sources matched within top-k results.
+        """
         if not ground_truth:
             return 1.0
 
@@ -55,6 +76,15 @@ class RecallEvaluator:
         student_results_path: Path,
         dataset_path: Path,
     ) -> dict[str, float]:
+        """Evaluate dataset-wide Recall@k from saved search results JSON.
+
+        Args:
+            student_results_path: Path to StudentSearchResults JSON file.
+            dataset_path: Path to AnsweredQuestion dataset JSON file.
+
+        Returns:
+            Mapping from "Recall@k" labels to mean recall scores.
+        """
         if not student_results_path or not dataset_path:
             return {}
 

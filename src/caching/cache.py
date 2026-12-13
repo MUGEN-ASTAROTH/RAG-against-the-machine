@@ -10,6 +10,8 @@ from src.utils.exceptions import CacheError
 
 
 class QueryCacheState(Enum):
+    """Freshness state of the query cache relative to indexed corpus."""
+
     READY = auto()
     OUTOFDATE = auto()
 
@@ -25,7 +27,13 @@ class QueryCache:
         cache_dir: Path = Path("data/processed/cache"),
         max_size: int = 1024,
     ) -> None:
-        """Initialize in-memory LRU structure and disk cache directory."""
+        """Initialize in-memory LRU structure and disk cache directory.
+
+        Args:
+            processed_state_file: Path to ChunkManager hashed_files.state.
+            cache_dir: Directory storing persisted query/answer entries.
+            max_size: Maximum number of items kept in the in-memory LRU.
+        """
         self._memory_lru: OrderedDict[str, Any] = OrderedDict()
         self._cache_dir: Path = cache_dir
         self._max_size: int = max_size
@@ -43,9 +51,15 @@ class QueryCache:
 
     @property
     def state(self) -> QueryCacheState:
+        """Return whether the cache matches the current indexed state.
+
+        Returns:
+            Current QueryCacheState value.
+        """
         return self._state
 
     def _check_fingerprint(self) -> None:
+        """Validate disk cache against the current processed state hash."""
         fingerprint_file: Path = self._cache_dir / "fingerprint.state"
 
         if not self._processed_state_file.is_file():
@@ -87,19 +101,46 @@ class QueryCache:
 
     @staticmethod
     def _normalize_query(query: str) -> str:
+        """Collapse repeated whitespace in a query string.
+
+        Args:
+            query: Raw search or question string.
+
+        Returns:
+            Normalized query string.
+        """
         return " ".join(query.split())
 
     def _make_key(self, namespace: str, query: str, k: int) -> str:
+        """Build a deterministic SHA-256 cache key.
+
+        Args:
+            namespace: Logical cache namespace ("query" or "answer").
+            query: Query text to normalize and hash.
+            k: Requested top-k parameter.
+
+        Returns:
+            Hexadecimal SHA-256 digest cache key.
+        """
         norm = self._normalize_query(query)
         raw = f"{namespace}:{norm}:{k}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _enforce_memory_lru(self) -> None:
+        """Evict oldest LRU items until memory cache fits max_size."""
         while len(self._memory_lru) > self._max_size:
             self._memory_lru.popitem(False)
 
     def get_query(self, query: str, k: int) -> Optional[list[Chunk]]:
-        """Return cached retrieval sources for (query, k), or None on miss."""
+        """Return cached retrieval sources for (query, k), or None on miss.
+
+        Args:
+            query: Search query text.
+            k: Requested top-k result count.
+
+        Returns:
+            Cached list of Chunk instances, or None if not cached.
+        """
         key = self._make_key("query", query, k)
         value: Optional[list[Chunk]] = None
 
@@ -124,8 +165,13 @@ class QueryCache:
         return value
 
     def set_query(self, query: str, k: int, results: list[Chunk]) -> None:
-        """Store retrieved sources for (query, k) in memory LRU and on disk."""
+        """Store retrieved sources for (query, k) in memory LRU and on disk.
 
+        Args:
+            query: Search query text.
+            k: Requested top-k result count.
+            results: Retrieved Chunk list to cache.
+        """
         query = query.strip()
 
         if not query or not results:
@@ -148,8 +194,15 @@ class QueryCache:
         self._enforce_memory_lru()
 
     def get_answer(self, query: str, k: int) -> Optional[str]:
-        """Return cached generated answer for (query, k), or None on miss."""
+        """Return cached generated answer for (query, k), or None on miss.
 
+        Args:
+            query: Question text.
+            k: Top-k context chunks used to generate the answer.
+
+        Returns:
+            Cached answer string, or None if not cached.
+        """
         key = self._make_key("answer", query, k)
         value: Optional[str] = None
 
@@ -174,8 +227,13 @@ class QueryCache:
         return value
 
     def set_answer(self, query: str, k: int, answer: str) -> None:
-        """Store generated answer for (query, k) in memory LRU and on disk."""
+        """Store generated answer for (query, k) in memory LRU and on disk.
 
+        Args:
+            query: Question text.
+            k: Top-k context chunks used to generate the answer.
+            answer: Generated answer text to persist.
+        """
         query = query.strip()
 
         if not query or not answer:

@@ -4,7 +4,14 @@ from src.models.schemas import Chunk
 
 
 class ContextAugmenter:
+    """Assemble retrieved chunks into bounded prompts for generation."""
+
     def __init__(self, max_tokens: int = 4000) -> None:
+        """Initialize the context augmenter with a token budget.
+
+        Args:
+            max_tokens: Maximum total tokens allowed for formatted context.
+        """
         self._max_tokens = max_tokens
 
     def format_context(
@@ -12,6 +19,15 @@ class ContextAugmenter:
         sources: Sequence[Chunk],
         tokenizer: Callable[[str], list[int]],
     ) -> str:
+        """Format and deduplicate chunks within the token budget.
+
+        Args:
+            sources: Ranked retrieved Chunk objects.
+            tokenizer: Callable encoding a string into token IDs.
+
+        Returns:
+            Formatted context string containing file headers and snippets.
+        """
         if not sources:
             return ""
 
@@ -63,6 +79,15 @@ class ContextAugmenter:
         return context
 
     def build_messages(self, query: str, context: str) -> list[dict[str, str]]:
+        """Build system and user chat messages for grounded generation.
+
+        Args:
+            query: User question string.
+            context: Formatted retrieval context passed to the assistant.
+
+        Returns:
+            List of chat message dictionaries with role and content keys.
+        """
         system_prompt = (
             "You are a concise technical assistant for the vLLM codebase. "
             "Answer using ONLY the provided context snippets. "

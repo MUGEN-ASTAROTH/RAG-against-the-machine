@@ -7,7 +7,14 @@ from src.utils.exceptions import ChunkingError
 
 
 class DocumentChunker(BaseChunker):
+    """Split Markdown and plain-text files at semantic boundaries."""
+
     def __init__(self, max_chunk_size: int = 2000) -> None:
+        """Initialize Markdown and plain-text splitters.
+
+        Args:
+            max_chunk_size: Maximum character length per chunk.
+        """
         super().__init__(max_chunk_size)
         low = max(1, max_chunk_size // 8)
         capacity = (low, max(low, max_chunk_size))
@@ -28,6 +35,11 @@ class DocumentChunker(BaseChunker):
         )
 
     def _set_splitter(self, file_path: Path) -> None:
+        """Select the active splitter matching the document file suffix.
+
+        Args:
+            file_path: Document path whose extension selects the splitter.
+        """
         ext = file_path.suffix.lower()
         if ext in {".md", ".markdown"}:
             self._active_splitter = self._md_splitter
@@ -39,6 +51,14 @@ class DocumentChunker(BaseChunker):
             )
 
     def chunk(self, file_path: Path) -> List[Chunk]:
+        """Split a Markdown or plain-text file into Chunk instances.
+
+        Args:
+            file_path: Path to the document file to segment.
+
+        Returns:
+            List of Chunk instances with exact character spans.
+        """
         self._set_splitter(file_path)
 
         try:

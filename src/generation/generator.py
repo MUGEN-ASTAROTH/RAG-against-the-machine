@@ -9,11 +9,19 @@ from src.utils.exceptions import GenerationError, RAGError
 
 
 class AnswerGenerator:
+    """Coordinate context assembly and LLM generation for queries."""
+
     def __init__(
         self,
         llm: BaseLLM,
         retriever: Optional[BaseRetriever] = None,
     ) -> None:
+        """Initialize generator with an LLM and optional retriever.
+
+        Args:
+            llm: Language model backend implementing BaseLLM.
+            retriever: Optional retriever for unanswered queries.
+        """
         self._llm = llm
         self._retriever = retriever
         self._augmenter = ContextAugmenter()
@@ -24,6 +32,15 @@ class AnswerGenerator:
         query: str | models.UnansweredQuestion | models.MinimalSearchResults,
         k: int = 10,
     ) -> models.MinimalAnswer:
+        """Retrieve or load context snippets and generate an answer.
+
+        Args:
+            query: Raw question, UnansweredQuestion, or MinimalSearchResults.
+            k: Number of snippets to retrieve when retriever is used.
+
+        Returns:
+            MinimalAnswer containing sources and generated answer text.
+        """
         if isinstance(query, str):
             query = models.UnansweredQuestion(question=query)
 
@@ -72,6 +89,14 @@ class AnswerGenerator:
         self,
         minimal_sources: list[models.MinimalSource],
     ) -> list[models.Chunk]:
+        """Reconstruct text-populated Chunk objects from source spans.
+
+        Args:
+            minimal_sources: Source locations with character offsets.
+
+        Returns:
+            List of Chunk instances read from disk for valid spans.
+        """
         chunks: list[models.Chunk] = []
         for cid, minimal_source in enumerate(minimal_sources):
             path = Path(minimal_source.file_path)

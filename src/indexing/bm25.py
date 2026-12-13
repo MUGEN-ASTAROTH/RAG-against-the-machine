@@ -10,7 +10,15 @@ from src.utils.exceptions import IndexingError
 
 
 class BM25Index(BaseIndex):
+    """Lexical inverted index ranked with Okapi BM25 scoring."""
+
     def __init__(self, k1: float = 1.2, b: float = 0.75) -> None:
+        """Initialize BM25 parameters and empty index structures.
+
+        Args:
+            k1: Term-frequency saturation parameter.
+            b: Document-length normalization strength in [0, 1].
+        """
         self._k1 = k1
         self._b = b
         self._chunks: dict[int, Chunk] = {}
@@ -29,9 +37,23 @@ class BM25Index(BaseIndex):
 
     @property
     def chunks(self) -> dict[int, Chunk]:
+        """Return indexed chunks keyed by chunk ID.
+
+        Returns:
+            Mapping from chunk_id to Chunk.
+        """
         return self._chunks
 
     def _tokenize(self, text: str, skip_stopwords: bool = True) -> list[str]:
+        """Tokenize text while splitting CamelCase and snake_case words.
+
+        Args:
+            text: Input string to tokenize.
+            skip_stopwords: Whether to drop common English stopwords.
+
+        Returns:
+            List of normalized lowercase tokens.
+        """
         if not text:
             return []
 
@@ -52,6 +74,14 @@ class BM25Index(BaseIndex):
         return tokens
 
     def _tokenize_chunk(self, chunk: Chunk) -> list[str]:
+        """Tokenize a chunk with its path hint and extension rules.
+
+        Args:
+            chunk: Chunk object to tokenize.
+
+        Returns:
+            List of normalized tokens for BM25 indexing.
+        """
         skip_stopwords = Path(chunk.file_path).suffix == '.py'
         return self._tokenize(
             self._path_hint(Path(chunk.file_path)) + chunk.content,
@@ -59,6 +89,11 @@ class BM25Index(BaseIndex):
         )
 
     def build(self, chunks: dict[int, Chunk]) -> None:
+        """Build the BM25 inverted index from a full chunk mapping.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to index.
+        """
         if not chunks:
             return
 
@@ -78,6 +113,15 @@ class BM25Index(BaseIndex):
         self._total_tokens_len = chunks_len
 
     def search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
+        """Rank chunks matching query terms using Okapi BM25.
+
+        Args:
+            query: Search query text.
+            top_k: Maximum number of top-scoring chunks to return.
+
+        Returns:
+            List of (bm25_score, Chunk) tuples sorted descending.
+        """
         if not query or top_k <= 0 or not self._chunks or self._avgdl <= 0:
             return []
 
@@ -111,6 +155,7 @@ class BM25Index(BaseIndex):
         ]
 
     def save(self) -> None:
+        """Persist BM25 postings, stats, and chunks to disk."""
         path = Path('data/processed/bm25_index.bm25')
         states = {
             'chunks': self._chunks,
@@ -131,6 +176,11 @@ class BM25Index(BaseIndex):
             ) from exc
 
     def load(self) -> bool:
+        """Load persisted BM25 index data from disk if available.
+
+        Returns:
+            True if saved index state loaded cleanly, False otherwise.
+        """
         path = Path('data/processed/bm25_index.bm25')
         try:
             with path.open('rb') as out_file:
@@ -157,6 +207,11 @@ class BM25Index(BaseIndex):
         return True
 
     def add_documents(self, chunks: dict[int, Chunk]) -> None:
+        """Insert additional chunks into the existing BM25 index.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to add.
+        """
         if not chunks:
             return
 
@@ -179,6 +234,11 @@ class BM25Index(BaseIndex):
         self._total_tokens_len = total_len
 
     def remove_documents(self, chunks: dict[int, Chunk]) -> None:
+        """Remove chunks and prune empty postings from the BM25 index.
+
+        Args:
+            chunks: Mapping from chunk_id to Chunk to remove.
+        """
         if not chunks:
             return
 
@@ -211,6 +271,14 @@ class BM25Index(BaseIndex):
         )
 
     def _idf(self, word: str) -> float:
+        """Compute Lucene-floored Okapi BM25 inverse document frequency.
+
+        Args:
+            word: Token to score.
+
+        Returns:
+            Non-negative IDF weight for the given token.
+        """
         N = len(self._chunks)
         postings = len(self._inverted_index.get(word, ()))
         return math.log(((N - postings + 0.5) / (postings + 0.5)) + 1)

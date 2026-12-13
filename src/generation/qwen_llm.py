@@ -6,7 +6,10 @@ import torch
 
 
 class QwenLLM(BaseLLM):
+    """Local causal language model wrapper using Qwen/Qwen3-0.6B."""
+
     def __init__(self) -> None:
+        """Load the Qwen3-0.6B model and tokenizer."""
         model_name = "Qwen/Qwen3-0.6B"
         try:
             tokenizer = AutoTokenizer.from_pretrained(model_name)
@@ -26,6 +29,15 @@ class QwenLLM(BaseLLM):
         messages: list[dict[str, str]],
         enable_thinking: bool = False,
     ) -> str:
+        """Generate a deterministic answer from chat messages.
+
+        Args:
+            messages: Chat-formatted system and user prompts.
+            enable_thinking: Whether to enable Qwen thinking mode.
+
+        Returns:
+            Stripped generated answer string.
+        """
         try:
             text = self._tokenizer.apply_chat_template(
                 messages,
@@ -59,4 +71,12 @@ class QwenLLM(BaseLLM):
         return answer.strip()
 
     def tokenize(self, text: str) -> list[int]:
+        """Encode input text into Qwen tokenizer token IDs.
+
+        Args:
+            text: Input text string to tokenize.
+
+        Returns:
+            List of integer token IDs.
+        """
         return [int(tok) for tok in self._tokenizer.encode(text)]

@@ -10,17 +10,35 @@ if TYPE_CHECKING:
 
 
 class HybridRetriever(BaseRetriever):
+    """Fuse multi-index rankings using Weighted Reciprocal Rank Fusion."""
+
     def __init__(
         self,
         indexmanager: "IndexManager",
         rrf_k: int = 60,
         weight: float = 1.0,
     ) -> None:
+        """Initialize the hybrid retriever with an index manager and RRF k.
+
+        Args:
+            indexmanager: IndexManager supplying weighted index results.
+            rrf_k: Smoothing constant for Reciprocal Rank Fusion.
+            weight: Base weight multiplier for the retriever.
+        """
         self._indexmanager = indexmanager
         self._rrf_k = rrf_k
         self._weight = weight
 
     def retrieve(self, query: str, k: int) -> list[Chunk]:
+        """Retrieve top-k chunks by fusing rankings across all indices.
+
+        Args:
+            query: Search query string.
+            k: Number of fused top chunks to return.
+
+        Returns:
+            List of top-k Chunk instances sorted by RRF score descending.
+        """
         if not query or not query.strip() or k <= 0:
             return []
 
@@ -51,6 +69,14 @@ class HybridRetriever(BaseRetriever):
 
     @staticmethod
     def _mapped_chunks(ranked_chunks: list[RankedChunks]) -> dict[int, Chunk]:
+        """Deduplicate candidate chunks across index results by chunk ID.
+
+        Args:
+            ranked_chunks: Weighted ranked lists produced by IndexManager.
+
+        Returns:
+            Dictionary mapping each unique chunk_id to its Chunk object.
+        """
         formated_chunks: dict[int, Chunk] = dict()
         for entry in ranked_chunks:
             for _, chunk in entry.chunks:
