@@ -1,4 +1,3 @@
-import threading
 import numpy as np
 from pathlib import Path
 import pickle
@@ -16,7 +15,6 @@ class VectorIndex(BaseIndex):
         """Initialize model configuration and empty embedding state."""
         self._model_name = 'BAAI/bge-small-en-v1.5'
         self._model: Any = None
-        self._model_lock = threading.Lock()
         self._embeddings: Any = None
         self._chunks: dict[int, Chunk] = dict()
         self._chunk_ids: list[int] = []
@@ -25,22 +23,20 @@ class VectorIndex(BaseIndex):
         )
 
     def _get_model(self) -> Any:
-        """Lazily load and cache the SentenceTransformer model safely.
+        """Lazily load and cache the SentenceTransformer model.
 
         Returns:
             Loaded SentenceTransformer instance.
         """
         if self._model is None:
-            with self._model_lock:
-                if self._model is None:
-                    try:
-                        from sentence_transformers import SentenceTransformer
-                        self._model = SentenceTransformer(self._model_name)
-                    except Exception as exc:
-                        raise IndexingError(
-                            f"Failed to load embedding model "
-                            f"{self._model_name}: {exc}"
-                        ) from exc
+            try:
+                from sentence_transformers import SentenceTransformer
+                self._model = SentenceTransformer(self._model_name)
+            except Exception as exc:
+                raise IndexingError(
+                    f"Failed to load embedding model "
+                    f"{self._model_name}: {exc}"
+                ) from exc
         return self._model
 
     @property

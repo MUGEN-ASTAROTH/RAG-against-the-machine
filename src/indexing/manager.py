@@ -1,11 +1,9 @@
 from src.chunking.manager import ChunkDiff, ChunkManager
 from src.indexing.base import BaseIndex, RankedChunks
 from src.indexing.bm25 import BM25Index
-from src.indexing.vector import VectorIndex
 from src.utils.exceptions import IndexingError, RAGError
 
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 
@@ -42,8 +40,7 @@ class IndexManager:
             self._max_chunk_size,
         )
         self._indexers = [
-            WeightedIndexer(BM25Index(), 1.0),
-            WeightedIndexer(VectorIndex(), 0.30)
+            WeightedIndexer(BM25Index(), 1.0)
             ]
         self._loaded = False
 
@@ -72,15 +69,8 @@ class IndexManager:
 
         diff = self._chunker.run()
         try:
-            with ThreadPoolExecutor(
-                max_workers=len(self._indexers)
-            ) as executor:
-                futures = [
-                    executor.submit(self._apply_diff, indexer.indexer, diff)
-                    for indexer in self._indexers
-                ]
-                for future in futures:
-                    future.result()
+            for indexer in self._indexers:
+                self._apply_diff(indexer.indexer, diff)
         except RAGError:
             raise
         except Exception as exc:
@@ -120,7 +110,7 @@ class IndexManager:
         indexer.save()
 
     def search(self, query: str, top_k: int) -> list[RankedChunks]:
-        """Search all registered indices concurrently for top candidates.
+        """Search all registered indices for top candidates.
 
         Args:
             query: Search query text.
@@ -135,17 +125,7 @@ class IndexManager:
         if not self._loaded:
             self.index_corpus()
 
-        top_chunks: list[RankedChunks] = []
-        with ThreadPoolExecutor(max_workers=len(self._indexers)) as executor:
-            futures = [
-                (
-                    executor.submit(indexer.indexer.search, query, top_k),
-                    indexer.weight,
-                )
-                for indexer in self._indexers
-            ]
-            for future, indexer_weight in futures:
-                top_chunks.append(
-                    RankedChunks(future.result(), indexer_weight)
-                )
-        return top_chunks
+        return [
+            RankedChunks(indexer.indexer.search(query, top_k), indexer.weight)
+            for indexer in self._indexers
+        ]

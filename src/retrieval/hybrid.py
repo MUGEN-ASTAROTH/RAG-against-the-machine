@@ -16,18 +16,15 @@ class HybridRetriever(BaseRetriever):
         self,
         indexmanager: "IndexManager",
         rrf_k: int = 60,
-        weight: float = 1.0,
     ) -> None:
         """Initialize the hybrid retriever with an index manager and RRF k.
 
         Args:
             indexmanager: IndexManager supplying weighted index results.
             rrf_k: Smoothing constant for Reciprocal Rank Fusion.
-            weight: Base weight multiplier for the retriever.
         """
         self._indexmanager = indexmanager
         self._rrf_k = rrf_k
-        self._weight = weight
 
     def retrieve(self, query: str, k: int) -> list[Chunk]:
         """Retrieve top-k chunks by fusing rankings across all indices.

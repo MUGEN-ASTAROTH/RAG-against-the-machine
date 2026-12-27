@@ -12,7 +12,7 @@ from src.utils.exceptions import IndexingError
 class BM25Index(BaseIndex):
     """Lexical inverted index ranked with Okapi BM25 scoring."""
 
-    def __init__(self, k1: float = 1.2, b: float = 0.75) -> None:
+    def __init__(self, k1: float = 0.9, b: float = 0.65) -> None:
         """Initialize BM25 parameters and empty index structures.
 
         Args:
@@ -74,7 +74,7 @@ class BM25Index(BaseIndex):
         return tokens
 
     def _tokenize_chunk(self, chunk: Chunk) -> list[str]:
-        """Tokenize a chunk with its path hint and extension rules.
+        """Tokenize a chunk with boosted path, heading, and definition lines.
 
         Args:
             chunk: Chunk object to tokenize.
@@ -82,11 +82,17 @@ class BM25Index(BaseIndex):
         Returns:
             List of normalized tokens for BM25 indexing.
         """
-        skip_stopwords = Path(chunk.file_path).suffix == '.py'
-        return self._tokenize(
-            self._path_hint(Path(chunk.file_path)) + chunk.content,
-            skip_stopwords,
-        )
+        path = Path(chunk.file_path)
+        is_py = path.suffix == ".py"
+        tokens = self._tokenize(self._path_hint(path), is_py) * 2
+        tokens.extend(self._tokenize(chunk.content, is_py))
+        for line in chunk.content.splitlines():
+            stripped = line.lstrip()
+            if is_py and stripped.startswith(("def ", "async def ", "class ")):
+                tokens.extend(self._tokenize(stripped, is_py))
+            elif not is_py and stripped.startswith("#"):
+                tokens.extend(self._tokenize(stripped, is_py))
+        return tokens
 
     def build(self, chunks: dict[int, Chunk]) -> None:
         """Build the BM25 inverted index from a full chunk mapping.
@@ -247,12 +253,7 @@ class BM25Index(BaseIndex):
             if old_chunk is None:
                 continue
 
-            path = Path(old_chunk.file_path)
-            skip_stopwords = path.suffix == ".py"
-            tokens = self._tokenize(
-                self._path_hint(path) + old_chunk.content,
-                skip_stopwords,
-            )
+            tokens = self._tokenize_chunk(old_chunk)
 
             doc_len = self._doc_lengths.pop(chunk_id, 0)
             self._total_tokens_len = max(0, self._total_tokens_len - doc_len)

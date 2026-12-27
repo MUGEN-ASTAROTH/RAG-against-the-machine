@@ -1,5 +1,6 @@
 from pathlib import Path
 import pickle
+import shutil
 from typing import TYPE_CHECKING, Optional
 from tqdm import tqdm
 
@@ -32,6 +33,24 @@ class RAGCLI:
         self._evaluator: Optional["RecallEvaluator"] = None
         self._cashe: Optional[QueryCache] = None
         self._max_chunk_size: Optional[int] = None
+
+    def _init_bonus(self, index_manager: "IndexManager") -> None:
+        """Attach VectorIndex when bonus mode is persisted in bonus.info.
+
+        Args:
+            index_manager: IndexManager instance to configure.
+        """
+        check_file = Path("data/processed/bonus.info")
+        try:
+            with check_file.open("rb") as f_obj:
+                is_activated = bool(pickle.load(f_obj))
+        except (OSError, pickle.PickleError, EOFError, ValueError):
+            is_activated = False
+
+        if is_activated:
+            from src.indexing.vector import VectorIndex
+
+            index_manager.add_indexer(VectorIndex(), 0.3)
 
     def _resolve_max_chunk_size(self) -> int:
         """Return explicit chunk size or read it from persisted state.
@@ -97,10 +116,12 @@ class RAGCLI:
         """
         from src.indexing.manager import IndexManager
 
-        return IndexManager(
+        index_manager = IndexManager(
             raw_dir,
             self._resolve_max_chunk_size(),
         )
+        self._init_bonus(index_manager)
+        return index_manager
 
     def _get_retriever(self) -> "BaseRetriever":
         """Lazily create and return the HybridRetriever instance.
@@ -491,3 +512,70 @@ class RAGCLI:
                 f"{key}: {value:.3f}" for key, value in recall.items()
             )
             print(summary)
+
+    def _set_bonus(self, enabled: bool) -> None:
+        """Persist whether semantic/hybrid bonus mode is enabled.
+
+        Args:
+            enabled: True to enable VectorIndex, False for BM25-only mode.
+        """
+        check_file = Path("data/processed/bonus.info")
+        try:
+            with check_file.open("rb") as f_obj:
+                prev_enabled = bool(pickle.load(f_obj))
+        except (OSError, pickle.PickleError, EOFError, ValueError):
+            prev_enabled = False
+
+        try:
+            check_file.parent.mkdir(parents=True, exist_ok=True)
+            with check_file.open("wb") as f_obj:
+                pickle.dump(enabled, f_obj)
+        except (OSError, pickle.PickleError) as exc:
+            raise IndexingError(
+                f"Failed to save bonus state to {check_file}: {exc}"
+            ) from exc
+
+        if prev_enabled != enabled:
+            self._get_cache(require_index=False).clear()
+            self._cashe = None
+
+    def enable_bonus(self) -> None:
+        """Enable semantic/hybrid bonus mode for subsequent CLI runs."""
+        self._set_bonus(True)
+        print("Bonus mode enabled (BM25 + VectorIndex).")
+
+    def disable_bonus(self) -> None:
+        """Disable bonus mode and revert subsequent runs to BM25 only."""
+        self._set_bonus(False)
+        print("Bonus mode disabled (BM25 only).")
+
+    def clean(self, processed_dir: str = "data/processed") -> None:
+        """Remove persisted processed indices, cache, and state files.
+
+        Args:
+            processed_dir: Processed data directory to remove.
+        """
+        if not processed_dir:
+            processed_dir = "data/processed"
+
+        target = Path(processed_dir)
+        if not target.exists():
+            print(f"Nothing to clean: {target} does not exist.")
+            return
+        if not target.is_dir():
+            raise IndexingError(
+                f"Processed path is not a directory: {processed_dir}"
+            )
+
+        try:
+            shutil.rmtree(target)
+        except OSError as exc:
+            raise IndexingError(
+                f"Failed to clean processed directory {target}: {exc}"
+            ) from exc
+
+        self._index_manager = None
+        self._retriever = None
+        self._generator = None
+        self._cashe = None
+        print(f"Cleaned processed data under {target}.")
