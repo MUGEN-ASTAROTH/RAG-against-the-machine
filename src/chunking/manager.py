@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 from typing import Optional
+from tqdm import tqdm
 
 from src.chunking.base import BaseChunker
 from src.chunking.document_chunker import DocumentChunker
@@ -150,7 +151,7 @@ class ChunkManager:
             for path in chunkdiff.removed_files:
                 self._chunks.pop(path, None)
 
-            for path in need_chunking:
+            for path in tqdm(need_chunking, desc="Chunking"):
                 extension = path.suffix.lower()
                 chunker = self._supported_files[extension]
                 chunks = chunker.chunk(path)

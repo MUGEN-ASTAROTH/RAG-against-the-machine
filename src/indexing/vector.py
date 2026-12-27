@@ -13,7 +13,7 @@ class VectorIndex(BaseIndex):
 
     def __init__(self) -> None:
         """Initialize model configuration and empty embedding state."""
-        self._model_name = 'BAAI/bge-small-en-v1.5'
+        self._model_name = 'all-MiniLM-L6-v2'
         self._model: Any = None
         self._embeddings: Any = None
         self._chunks: dict[int, Chunk] = dict()
@@ -68,7 +68,7 @@ class VectorIndex(BaseIndex):
 
         self._embeddings = self._get_model().encode(
             sentences,
-            batch_size=128,
+            batch_size=16,
             show_progress_bar=True,
             normalize_embeddings=True,
         )
@@ -100,7 +100,7 @@ class VectorIndex(BaseIndex):
         top_indices = np.argsort(-scores)[:top_k]
 
         return [
-            (float(scores[top]), self._chunks[self._chunk_ids[top]])
+            (scores[top], self._chunks[self._chunk_ids[top]])
             for top in top_indices
         ]
 
@@ -125,7 +125,7 @@ class VectorIndex(BaseIndex):
 
         new_embeddings = self._get_model().encode(
             sentences,
-            batch_size=128,
+            batch_size=16,
             show_progress_bar=True,
             normalize_embeddings=True,
         )
