@@ -586,6 +586,4 @@ uv run python -m src clean
 In accordance with the 42 AI policy, an AI assistant was used as a learning and engineering support tool for:
 - **Concept explanations:** Clarifying Okapi BM25 / BM25F scoring (`tf` saturation, `idf`, `k1`, `b`, field weighting), vector embeddings, sliding-window overlap, and LLM tokenization/decoding.
 - **Code review & refactoring assistance:** Reviewing incremental indexing diffs (`ChunkManager` / `IndexManager`), custom `RAGError` exception handling, atomic `QueryCache` writes, threading removal, strict `mypy` typing, and `flake8` formatting.
-- **Debugging & benchmarking:** Diagnosing campus CPU indexing time vs. mandatory recall margins, running BM25F ablations across public datasets, fixing `enable_bonus` / `disable_bonus` / `clean` edge cases, and drafting this `README.md`.
-
-All code behavior, parameter tuning, and evaluation checks were verified and validated directly by the author.
+- **Debugging & benchmarking:** Diagnosing campus CPU indexing time vs. mandatory recall margins, running BM25F ablations across public datasets.
