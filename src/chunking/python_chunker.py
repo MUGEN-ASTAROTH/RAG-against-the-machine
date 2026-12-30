@@ -145,7 +145,6 @@ class PythonCodeChunker(BaseChunker):
         """
         chunks = []
         cur = start
-        overlap = self._max_chunk_size // 9
 
         while cur < end:
             target_end = min(cur + self._max_chunk_size, end)
@@ -166,7 +165,9 @@ class PythonCodeChunker(BaseChunker):
             if target_end >= end:
                 break
 
-            next_cur = max(cur + 1, target_end - overlap)
+            chunk_len = target_end - cur
+            overlap = chunk_len // 9
+            next_cur = target_end - overlap
             next_nl = self._cur_code.rfind("\n", next_cur, target_end)
             cur = next_nl + 1 if next_nl != -1 else next_cur
 

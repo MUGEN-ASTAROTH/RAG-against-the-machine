@@ -179,13 +179,8 @@ class ChunkManager:
 
         if isinstance(loaded, ProcessedState):
             self._prev_processed = loaded
-        elif isinstance(loaded, dict):
-            self._prev_processed = ProcessedState(
-                file_hashes=loaded,
-                max_chunk_size=-1,
-            )
         else:
-            self._prev_processed = ProcessedState(max_chunk_size=-1)
+            self._prev_processed = ProcessedState()
 
         cur_files = self._cur_processed.file_hashes
         prev_files = self._prev_processed.file_hashes
@@ -204,7 +199,7 @@ class ChunkManager:
         ):
             return ChunkDiff(
                 added_files=new_files,
-                changed_files=set(cur_files.keys() & prev_files.keys()),
+                changed_files=cur_files.keys() & prev_files.keys(),
                 removed_files=removed_files,
             )
 

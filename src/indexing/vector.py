@@ -115,13 +115,11 @@ class VectorIndex(BaseIndex):
 
         sentences = []
 
-        index = len(self._chunks)
         for chunk_id, chunk in chunks.items():
             self._chunk_ids.append(chunk_id)
             self._chunks[chunk_id] = chunk
             hint = self._path_hint(Path(chunk.file_path))
             sentences.append(hint + chunk.content)
-            index += 1
 
         new_embeddings = self._get_model().encode(
             sentences,
