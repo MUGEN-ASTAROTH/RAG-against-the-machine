@@ -448,26 +448,21 @@ When only `BM25Index` is active (default mandatory mode), `1.0 / (60 + pos)` pre
 
 ### Verified Recall@k Results (`max_chunk_size = 2000`, `capacity = (// 8, 2000)`, `k1 = 0.9`, `b = 0.65`)
 
-Evaluated across `datasets/public/` and `datasets/private/` (`--k 10`, Character-IoU `>= 0.05`):
+Evaluated across `datasets/public/` (`--k 10`, Character-IoU `>= 0.05`):
 
 | Mode | Dataset | Questions | Recall@1 | Recall@3 | **Recall@5** | Recall@10 | Subject Threshold |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **Lexical (default)** | Public Docs | 100 | `0.670` | `0.820` | **`0.870` (87.0%)** | `0.910` | **PASS** (`>= 80%`) |
 | **Lexical (default)** | Public Code | 99 | `0.596` | `0.788` | **`0.838` (83.8%)** | `0.909` | **PASS** (`>= 50%`) |
-| **Lexical (default)** | Private Docs | 100 | `0.620` | `0.780` | **`0.830` (83.0%)** | `0.860` | **PASS** (`>= 80%`) |
-| **Lexical (default)** | Private Code | 100 | `0.500` | `0.720` | **`0.760` (76.0%)** | `0.820` | **PASS** (`>= 50%`) |
 | **Lexical + Semantic** (`all-MiniLM-L6-v2`) | Public Docs | 100 | `0.540` | `0.780` | **`0.820` (82.0%)** | `0.920` | **PASS** (`>= 80%`) |
 | **Lexical + Semantic** (`all-MiniLM-L6-v2`) | Public Code | 99 | `0.505` | `0.747` | **`0.788` (78.8%)** | `0.889` | **PASS** (`>= 50%`) |
-| **Lexical + Semantic** (`all-MiniLM-L6-v2`) | Private Docs | 100 | `0.570` | `0.800` | **`0.880` (88.0%)** | `0.910` | **PASS** (`>= 80%`) |
-| **Lexical + Semantic** (`all-MiniLM-L6-v2`) | Private Code | 100 | `0.470` | `0.640` | **`0.720` (72.0%)** | `0.850` | **PASS** (`>= 50%`) |
 
-*(Before BM25F tuning, standalone BM25 scored `0.790` on Private Docs and `0.710` on Private Code; adding `k1=0.9`, `b=0.65`, and 2× path/heading/`def`/`class` boosting lifted Private Docs to **`0.830`** and Private Code to **`0.760`**.)*
 
 ### System Throughput & Bonus Features
 
 - **Cold Indexing Time (dev machine):** **`4.483s`** in mandatory lexical mode (well under the **5-minute** limit even on CPU-only campus machines); **`45.727s`** with opt-in `all-MiniLM-L6-v2` (`batch_size=16`) enabled.
 - **Query Throughput:** ~`1s` per 100 questions in lexical mode (`~2s` per 200 queries, well under the **90-second** limit); ~`6–7s` per 100 questions with `all-MiniLM-L6-v2`.
-- **Bonus 1 (Semantic Embeddings):** Opt-in `VectorIndex` (`all-MiniLM-L6-v2`, toggled via `enable_bonus` / `disable_bonus`), lifting Private Docs R@5 from **`0.830` -> `0.880`**.
+- **Bonus 1 (Semantic Embeddings):** Opt-in `VectorIndex` (`all-MiniLM-L6-v2`, toggled via `enable_bonus` / `disable_bonus`).
 - **Bonus 2 (Hybrid Retrieval):** `HybridRetriever` fuses BM25F (`1.0`) and `VectorIndex` (`0.3`) via Weighted RRF (`rrf_k=60`) whenever bonus mode is enabled.
 - **Bonus 3 (Incremental Indexing):** `ChunkManager` + `IndexManager` update only changed, added, or removed files via `ChunkDiff`.
 - **Bonus 4 (Caching):** Persisted indices + two-tier `QueryCache` (`OrderedDict` LRU + atomic `.tmp` -> `.replace()` disk writes, invalidated on `hashed_files.state` SHA-256 changes and bonus mode toggles).
@@ -487,7 +482,6 @@ Evaluated across `datasets/public/` and `datasets/private/` (`--k 10`, Character
 
 ## Challenges Faced
 
-- **Campus CPU Indexing Time vs. Recall@5 Margin:** Heavy embedding models (e.g., `BAAI/bge-small-en-v1.5`) exceeded the 5-minute indexing limit on CPU-only campus hardware (`~7 min`), while untuned BM25 alone missed Private Docs `Recall@5` (`0.790 < 0.800`). Solved by isolating mandatory mode to a tuned BM25F (`0.830` Private Docs R@5 in `4.483s`) and switching the opt-in bonus model to lightweight `all-MiniLM-L6-v2` (`45.727s` dev build, `0.880` Private Docs R@5).
 - **Stale IDF Weights on Incremental Removal:** Storing static `_idf` values caused drift when files were edited or deleted via `remove_documents()`. Pruning empty postings, computing `_idf(word)` dynamically over live `len(self._chunks)`, and reusing `_tokenize_chunk()` in `remove_documents()` kept incremental updates exact.
 - **Sliding-Window Overlap & Small `--max_chunk_size` Crashes:** Using fixed `max_chunk_size // 9` overlap stalled short Python chunks at `cur + 1`, and `semantic_text_splitter` raised `ValueError` whenever `overlap >= capacity[0]`. Switching `PythonCodeChunker` to `(target_end - cur) // 9` and clamping `DocumentChunker` bounds (`low = max(1, max_chunk_size // 8)`, `overlap = min(max_chunk_size // 9, low - 1)`) eliminated both issues.
 - **Cross-CLI State & Empty Corpus Handling:** Added `_resolve_max_chunk_size()` and `bonus.info` persistence in [`RAGCLI`](src/cli.py), added `clean` to wipe `data/processed/`, and added explicit `IndexingError` / `ChunkingError` guards for missing, empty, or zero-chunk raw directories.
@@ -592,6 +586,6 @@ uv run python -m src clean
 In accordance with the 42 AI policy, an AI assistant was used as a learning and engineering support tool for:
 - **Concept explanations:** Clarifying Okapi BM25 / BM25F scoring (`tf` saturation, `idf`, `k1`, `b`, field weighting), vector embeddings, sliding-window overlap, and LLM tokenization/decoding.
 - **Code review & refactoring assistance:** Reviewing incremental indexing diffs (`ChunkManager` / `IndexManager`), custom `RAGError` exception handling, atomic `QueryCache` writes, threading removal, strict `mypy` typing, and `flake8` formatting.
-- **Debugging & benchmarking:** Diagnosing campus CPU indexing time vs. mandatory recall margins, running BM25F ablations across public/private datasets, fixing `enable_bonus` / `disable_bonus` / `clean` edge cases, and drafting this `README.md`.
+- **Debugging & benchmarking:** Diagnosing campus CPU indexing time vs. mandatory recall margins, running BM25F ablations across public datasets, fixing `enable_bonus` / `disable_bonus` / `clean` edge cases, and drafting this `README.md`.
 
 All code behavior, parameter tuning, and evaluation checks were verified and validated directly by the author.

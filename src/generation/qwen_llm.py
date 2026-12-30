@@ -79,4 +79,4 @@ class QwenLLM(BaseLLM):
         Returns:
             List of integer token IDs.
         """
-        return [int(tok) for tok in self._tokenizer.encode(text)]
+        return [tok for tok in self._tokenizer.encode(text)]
